@@ -53,6 +53,7 @@ from .direction_validation import (
 )
 from .grip_tail import (
     MaterialCalculation,
+    calculate_cut_totals,
     calculate_material_requirements,
 )
 from .tolerances import (
@@ -150,6 +151,7 @@ __all__ = [
     'validate_direction_aware',
     # Grip/tail calculations
     'MaterialCalculation',
+    'calculate_cut_totals',
     'calculate_material_requirements',
     # Tolerances
     'CONNECTIVITY_CM',

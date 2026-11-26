@@ -3,6 +3,8 @@ Tests for HTML generator module - runs without Fusion.
 
 Run with: pytest tests/ -v
 """
+import re
+
 import pytest
 
 from core.html_generator import _escape_html, generate_html_bend_sheet
@@ -532,3 +534,312 @@ class TestCopeReferenceMarks:
         html = generate_html_bend_sheet(data)
         assert "Before Bend #1" not in html
         assert "reference lines" not in html
+
+
+class TestPathGeometryStartOffset:
+    """Path Geometry table shows pure geometry starting at 0.
+
+    Segment positions are measured on the physical tube, which carries the
+    grip extension and the effective start allowance ahead of the path. The
+    table must subtract both so Straight 1 always starts at 0.
+    """
+
+    @staticmethod
+    def _shift(data: BendSheetData, offset: float) -> None:
+        data.segments = [
+            PathSegment(
+                s.segment_type, s.name, s.length,
+                s.starts_at + offset, s.ends_at + offset,
+                s.bend_angle, s.rotation,
+            )
+            for s in data.segments
+        ]
+
+    @staticmethod
+    def _geometry_table(html: str) -> str:
+        start = html.index("<h3>Path Geometry</h3>")
+        return html[start:html.index("</table>", start)]
+
+    def test_start_allowance_subtracted_from_geometry(
+        self, minimal_bend_sheet_data: BendSheetData
+    ) -> None:
+        """Allowance-only offset: table still starts at 0 and ends at 21 1/8."""
+        minimal_bend_sheet_data.start_allowance = 0.5
+        minimal_bend_sheet_data.effective_start_allowance = 0.5
+        self._shift(minimal_bend_sheet_data, 0.5)
+
+        table = self._geometry_table(generate_html_bend_sheet(minimal_bend_sheet_data))
+
+        assert "<td class='right'>0\"</td><td class='right'>10\"</td>" in table
+        assert "1/2\"</td><td class='right'>10 1/2\"" not in table
+
+    def test_grip_plus_allowance_subtracted_from_geometry(
+        self, minimal_bend_sheet_data: BendSheetData
+    ) -> None:
+        """Grip + opted-in allowance are both subtracted."""
+        minimal_bend_sheet_data.extra_material = 1.5
+        minimal_bend_sheet_data.start_allowance = 0.5
+        minimal_bend_sheet_data.effective_start_allowance = 0.5
+        self._shift(minimal_bend_sheet_data, 2.0)
+
+        table = self._geometry_table(generate_html_bend_sheet(minimal_bend_sheet_data))
+
+        assert "<td class='right'>0\"</td><td class='right'>10\"</td>" in table
+
+    def test_skipped_allowance_not_subtracted(
+        self, minimal_bend_sheet_data: BendSheetData
+    ) -> None:
+        """Allowance skipped (effective 0) with grip: only grip subtracted."""
+        minimal_bend_sheet_data.extra_material = 1.5
+        minimal_bend_sheet_data.start_allowance = 0.5
+        minimal_bend_sheet_data.effective_start_allowance = 0.0
+        self._shift(minimal_bend_sheet_data, 1.5)
+
+        table = self._geometry_table(generate_html_bend_sheet(minimal_bend_sheet_data))
+
+        assert "<td class='right'>0\"</td><td class='right'>10\"</td>" in table
+
+
+class TestBendSheetDataStartOffset:
+    """BendSheetData.start_offset = grip extension + effective start allowance."""
+
+    def test_start_offset_sums_grip_and_effective_allowance(
+        self, minimal_bend_sheet_data: BendSheetData
+    ) -> None:
+        minimal_bend_sheet_data.extra_material = 1.5
+        minimal_bend_sheet_data.start_allowance = 0.5
+        minimal_bend_sheet_data.effective_start_allowance = 0.5
+        assert minimal_bend_sheet_data.start_offset == 2.0
+
+    def test_start_offset_uses_effective_not_requested_allowance(
+        self, minimal_bend_sheet_data: BendSheetData
+    ) -> None:
+        minimal_bend_sheet_data.extra_material = 1.5
+        minimal_bend_sheet_data.start_allowance = 0.5
+        minimal_bend_sheet_data.effective_start_allowance = 0.0
+        assert minimal_bend_sheet_data.start_offset == 1.5
+
+    def test_start_offset_ignores_end_allowance(
+        self, minimal_bend_sheet_data: BendSheetData
+    ) -> None:
+        minimal_bend_sheet_data.effective_end_allowance = 0.75
+        assert minimal_bend_sheet_data.start_offset == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Cut amount consistency
+# ---------------------------------------------------------------------------
+
+_LENGTH = r'((?:\d+ )?\d+(?:/\d+)?)"'
+
+
+def _parse_inches(text: str) -> float:
+    """Parse an imperial format_length string like '4 1/2' into inches."""
+    total = 0.0
+    for part in text.split():
+        if "/" in part:
+            num, den = part.split("/")
+            total += int(num) / int(den)
+        else:
+            total += int(part)
+    return total
+
+
+def _build_sheet_from_core(
+    imperial_units: UnitConfig,
+    first: float,
+    last: float,
+    starts_with_arc: bool,
+    ends_with_arc: bool,
+    start_allowance: float,
+    end_allowance: float,
+    opt_grip: bool,
+    opt_tail: bool,
+    no_straights: bool = False,
+) -> BendSheetData:
+    """Build sheet data the way the generator does, using core functions only."""
+    from core.calculations import build_segments_and_marks
+    from core.grip_tail import calculate_cut_totals, calculate_material_requirements
+
+    if no_straights:
+        straights: list[StraightSection] = []
+        bends = [BendData(number=1, angle=90.0, rotation=None, arc_length=7.0)]
+    else:
+        straights = [
+            StraightSection(1, first, (0, 0, 0), (first, 0, 0), (first, 0, 0)),
+            StraightSection(2, last, (0, 0, 0), (last, 0, 0), (last, 0, 0)),
+        ]
+        bends = [BendData(number=1, angle=45.0, rotation=None, arc_length=3.0)]
+    material = calculate_material_requirements(
+        straights=straights, min_grip=6.0, min_tail=4.0, die_offset=0.5,
+        starts_with_arc=starts_with_arc, ends_with_arc=ends_with_arc,
+        start_allowance=start_allowance, end_allowance=end_allowance,
+        add_allowance_with_grip_extension=opt_grip,
+        add_allowance_with_tail_extension=opt_tail,
+    )
+    segments, marks = build_segments_and_marks(
+        straights, bends, material.start_offset, 0.5
+    )
+    centerline = sum(s.length for s in straights) + sum(b.arc_length for b in bends)
+    total_cut, tail_cut = calculate_cut_totals(centerline, material)
+    return BendSheetData.from_groups(
+        tooling=ToolingInfo(component_name="Invariant"),
+        geometry=GeometrySpecs(
+            tube_od=1.5, clr=4.5, die_offset=0.5,
+            precision=16, units=imperial_units, clr_values=[4.5],
+        ),
+        path=PathData(
+            straights=straights, bends=bends, segments=segments,
+            mark_positions=marks, total_centerline=centerline,
+            total_cut_length=total_cut, travel_direction="Left to Right",
+            starts_with_arc=starts_with_arc, ends_with_arc=ends_with_arc,
+        ),
+        material=MaterialInfo(
+            min_grip=6.0, extra_material=material.extra_material, min_tail=4.0,
+            has_synthetic_grip=material.has_synthetic_grip,
+            has_synthetic_tail=material.has_synthetic_tail,
+            grip_cut_position=material.grip_cut_position,
+            tail_cut_position=tail_cut,
+            start_allowance=start_allowance, end_allowance=end_allowance,
+            extra_tail_material=material.extra_tail_material,
+            synthetic_tail_material=material.synthetic_tail_material,
+            has_tail_extension=material.has_tail_extension,
+            effective_start_allowance=material.effective_start_allowance,
+            effective_end_allowance=material.effective_end_allowance,
+        ),
+        warnings=SheetWarnings(),
+    )
+
+
+# (first, last, starts_with_arc, ends_with_arc, start_allow, end_allow,
+#  opt_grip, opt_tail, no_straights)
+_CUT_CASES = {
+    "no_extra": (10.0, 8.0, False, False, 0.0, 0.0, False, False, False),
+    "start_allowance": (10.0, 8.0, False, False, 0.5, 0.0, False, False, False),
+    "end_allowance": (10.0, 8.0, False, False, 0.0, 0.5, False, False, False),
+    "both_allowances": (10.0, 8.0, False, False, 0.5, 0.25, False, False, False),
+    "grip_ext_allow_skipped": (4.0, 8.0, False, False, 0.5, 0.0, False, False, False),
+    "grip_ext_allow_opted": (4.0, 8.0, False, False, 0.5, 0.0, True, False, False),
+    "tail_ext_allow_skipped": (10.0, 2.0, False, False, 0.0, 0.5, False, False, False),
+    "tail_ext_allow_opted": (10.0, 2.0, False, False, 0.0, 0.5, False, True, False),
+    "synthetic_grip": (8.0, 8.0, True, False, 0.0, 0.0, False, False, False),
+    "synthetic_grip_allow_opted": (8.0, 8.0, True, False, 0.5, 0.0, True, False, False),
+    "synthetic_grip_allow_skipped": (8.0, 8.0, True, False, 0.5, 0.0, False, False, False),
+    "synthetic_tail": (10.0, 8.0, False, True, 0.0, 0.0, False, False, False),
+    "synthetic_tail_end_allow": (10.0, 8.0, False, True, 0.0, 0.5, False, False, False),
+    "synthetic_both_all_allow": (8.0, 8.0, True, True, 0.5, 0.25, True, True, False),
+    "grip_ext_and_tail_ext_opted": (4.0, 2.0, False, False, 0.5, 0.25, True, True, False),
+    "single_arc_no_straights": (0.0, 0.0, True, True, 0.5, 0.25, False, False, True),
+}
+
+
+class TestCutAmountsInvariant:
+    """start cut + path centerline + end cut == total cut length.
+
+    The green Cut Instructions box and the procedure must give the same
+    numbers, and the parts named in each breakdown must sum to the amount.
+    """
+
+    @staticmethod
+    def _amounts(html: str) -> dict[str, list[float]]:
+        found: dict[str, list[float]] = {}
+        patterns = {
+            "cut_to": r"Cut tube to " + _LENGTH,
+            "proc_start": r"Cut off " + _LENGTH + r" from start of tube",
+            "proc_end": r"Cut off " + _LENGTH + r" from end of tube",
+            "box_start": r"Cut <b>" + _LENGTH + r"</b> from <b>START</b>",
+            "box_end": r"Cut <b>" + _LENGTH + r"</b> from <b>END</b>",
+        }
+        for key, pat in patterns.items():
+            found[key] = [_parse_inches(m) for m in re.findall(pat, html)]
+        return found
+
+    @pytest.mark.parametrize("case", list(_CUT_CASES), ids=list(_CUT_CASES))
+    def test_cut_amounts_sum_to_total(
+        self, imperial_units: UnitConfig, case: str
+    ) -> None:
+        data = _build_sheet_from_core(imperial_units, *_CUT_CASES[case])
+        html = generate_html_bend_sheet(data)
+        found = self._amounts(html)
+
+        assert found["cut_to"] == [pytest.approx(data.total_cut_length)]
+        start = found["proc_start"][0] if found["proc_start"] else 0.0
+        end = found["proc_end"][0] if found["proc_end"] else 0.0
+        assert start + data.total_centerline + end == pytest.approx(
+            data.total_cut_length
+        )
+        assert start == pytest.approx(data.start_offset)
+        assert end == pytest.approx(data.end_offset)
+        # Cut box (when shown) agrees with the procedure exactly
+        for box in found["box_start"]:
+            assert box == pytest.approx(start)
+        for box in found["box_end"]:
+            assert box == pytest.approx(end)
+        assert bool(found["box_start"]) == data.has_synthetic_grip
+        assert bool(found["box_end"]) == data.has_synthetic_tail
+        # The tail cut position marks the same boundary as the end cut
+        if data.tail_cut_position is not None:
+            assert data.total_cut_length - data.tail_cut_position == pytest.approx(end)
+
+    @pytest.mark.parametrize("case", list(_CUT_CASES), ids=list(_CUT_CASES))
+    def test_breakdown_parts_sum_to_amount(
+        self, imperial_units: UnitConfig, case: str
+    ) -> None:
+        data = _build_sheet_from_core(imperial_units, *_CUT_CASES[case])
+        html = generate_html_bend_sheet(data)
+        for line in re.findall(r"<li[^>]*>.*?</li>", html):
+            plain = re.sub(r"<[^>]+>", "", line)
+            m = re.search(r"\(([^)]*\+[^)]*)\)", plain)
+            if not m or not re.search(r"(from (start|end|START|END)|First )", plain):
+                continue
+            amount = _parse_inches(re.search(_LENGTH, plain).group(1))  # type: ignore[union-attr]
+            parts = [_parse_inches(p) for p in re.findall(_LENGTH, m.group(1))]
+            assert sum(parts) == pytest.approx(amount), plain
+
+
+class TestEndCutBreakdown:
+    """End cut names each part once and never double-counts the allowance."""
+
+    def test_synthetic_tail_with_end_allowance(
+        self, imperial_units: UnitConfig
+    ) -> None:
+        data = _build_sheet_from_core(
+            imperial_units, *_CUT_CASES["synthetic_tail_end_allow"]
+        )
+        html = generate_html_bend_sheet(data)
+        assert data.total_cut_length == pytest.approx(25.5)  # 21 + 4 + 0.5
+        assert 'Cut off 4 1/2" from end of tube (4" synthetic tail + 1/2" allowance)' in html
+        assert 'Cut <b>4 1/2"</b> from <b>END</b>' in html
+        assert 'Cut off 5" from end of tube' not in html
+
+    def test_synthetic_tail_without_allowance(
+        self, imperial_units: UnitConfig
+    ) -> None:
+        data = _build_sheet_from_core(imperial_units, *_CUT_CASES["synthetic_tail"])
+        html = generate_html_bend_sheet(data)
+        assert 'Cut off 4" from end of tube</li>' in html
+        assert 'Cut <b>4"</b> from <b>END</b>' in html
+
+    def test_tail_extension_with_opted_allowance(
+        self, imperial_units: UnitConfig
+    ) -> None:
+        data = _build_sheet_from_core(
+            imperial_units, *_CUT_CASES["tail_ext_allow_opted"]
+        )
+        html = generate_html_bend_sheet(data)
+        assert 'Cut off 2 1/2" from end of tube (2" tail extension + 1/2" allowance)' in html
+
+
+class TestStartCutBreakdown:
+    """Start cut in the box and procedure both equal start_offset."""
+
+    def test_synthetic_grip_with_opted_allowance(
+        self, imperial_units: UnitConfig
+    ) -> None:
+        data = _build_sheet_from_core(
+            imperial_units, *_CUT_CASES["synthetic_grip_allow_opted"]
+        )
+        html = generate_html_bend_sheet(data)
+        assert 'Cut <b>6 1/2"</b> from <b>START</b>' in html
+        assert 'Cut <b>6"</b> from <b>START</b>' not in html
+        assert 'Cut off 6 1/2" from start of tube' in html

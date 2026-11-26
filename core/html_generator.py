@@ -129,8 +129,44 @@ def _generate_warnings_section(data: BendSheetData) -> str:
     return html
 
 
+def _start_cut_parts(data: BendSheetData) -> list[tuple[float, str]]:
+    """Named parts of the material cut from the start (sum == start_offset)."""
+    parts: list[tuple[float, str]] = []
+    if data.extra_material > 0:
+        parts.append((data.extra_material, "grip"))
+    if data.effective_start_allowance > 0:
+        parts.append((data.effective_start_allowance, "allowance"))
+    return parts
+
+
+def _end_cut_parts(data: BendSheetData) -> list[tuple[float, str]]:
+    """Named parts of the material cut from the end (sum == end_offset)."""
+    parts: list[tuple[float, str]] = []
+    if data.synthetic_tail_material > 0:
+        parts.append((data.synthetic_tail_material, "synthetic tail"))
+    if data.extra_tail_material > 0:
+        parts.append((data.extra_tail_material, "tail extension"))
+    if data.effective_end_allowance > 0:
+        parts.append((data.effective_end_allowance, "allowance"))
+    return parts
+
+
+def _format_breakdown(parts: list[tuple[float, str]], data: BendSheetData) -> str:
+    """Format parts as 'A grip + B allowance', or '' when there is one part."""
+    if len(parts) < 2:
+        return ""
+    return " + ".join(
+        f"{format_length(amount, data.precision, data.units)} {label}"
+        for amount, label in parts
+    )
+
+
 def _generate_cut_instructions(data: BendSheetData) -> str:
-    """Generate cut instructions for synthetic grip/tail material."""
+    """Generate cut instructions for synthetic grip/tail material.
+
+    Amounts are the full material cut from each end (``start_offset`` and
+    ``end_offset``), so they match the procedure exactly.
+    """
     if not data.has_synthetic_grip and not data.has_synthetic_tail:
         return ""
 
@@ -143,14 +179,17 @@ def _generate_cut_instructions(data: BendSheetData) -> str:
     html += '<p style="margin-bottom: 8px;"><b>This tube requires trimming after bending:</b></p>\n'
     html += '<ul style="margin: 0; padding-left: 20px;">\n'
 
-    if data.has_synthetic_grip and data.grip_cut_position is not None:
-        html += f'<li>Cut <b>{format_length(data.grip_cut_position, precision, units)}</b> '
-        html += 'from <b>START</b> of tube (grip material added because path starts with bend)</li>\n'
+    if data.has_synthetic_grip:
+        detail = _format_breakdown(_start_cut_parts(data), data)
+        html += f'<li>Cut <b>{format_length(data.start_offset, precision, units)}</b> '
+        html += 'from <b>START</b> of tube (grip material added because path starts with bend'
+        html += f'; {detail})</li>\n' if detail else ')</li>\n'
 
-    if data.has_synthetic_tail and data.tail_cut_position is not None:
-        tail_cut_from_end = data.total_cut_length - data.tail_cut_position
-        html += f'<li>Cut <b>{format_length(tail_cut_from_end, precision, units)}</b> '
-        html += 'from <b>END</b> of tube (tail material added because path ends with bend)</li>\n'
+    if data.has_synthetic_tail:
+        detail = _format_breakdown(_end_cut_parts(data), data)
+        html += f'<li>Cut <b>{format_length(data.end_offset, precision, units)}</b> '
+        html += 'from <b>END</b> of tube (tail material added because path ends with bend'
+        html += f'; {detail})</li>\n' if detail else ')</li>\n'
 
     html += '</ul>\n</div>\n'
     return html
@@ -165,8 +204,9 @@ def _generate_bend_table(data: BendSheetData) -> str:
     precision = data.precision
     units = data.units
 
-    # Extra material offset to subtract for pure geometry display
-    extra_offset = data.extra_material
+    # Material ahead of the path (grip + effective start allowance) to
+    # subtract for pure geometry display
+    extra_offset = data.start_offset
 
     html = "<hr>\n<h3>Path Geometry</h3>\n<table>\n"
     html += "<tr><th class='center'>Step</th><th>Segment</th><th class='right'>Length</th>"
@@ -275,27 +315,13 @@ def _generate_procedure(data: BendSheetData) -> str:
     html = '<div class="procedure">\n<p><b>Procedure:</b></p>\n<ol>\n'
     html += f"<li>Cut tube to {format_length(data.total_cut_length, precision, units)}</li>\n"
 
-    # Calculate total material to cut from start (grip + effective start allowance)
-    start_cut = data.extra_material + data.effective_start_allowance
-
-    # Calculate total material to cut from end
-    # This includes: synthetic tail OR tail extension, plus effective end allowance
-    end_cut = data.effective_end_allowance
-    if data.has_synthetic_tail and data.tail_cut_position is not None:
-        # Synthetic tail: material added because path ends with arc
-        end_cut += data.total_cut_length - data.tail_cut_position
-    elif data.has_tail_extension:
-        # Tail extension: material added because last straight < min_tail
-        end_cut += data.extra_tail_material
+    # Material cut from each end; start + centerline + end == cut length
+    start_cut = data.start_offset
+    end_cut = data.end_offset
 
     if start_cut > 0:
         # Explain what's included in the start cut
-        parts = []
-        if data.extra_material > 0:
-            parts.append(f"{format_length(data.extra_material, precision, units)} grip")
-        if data.effective_start_allowance > 0:
-            parts.append(f"{format_length(data.effective_start_allowance, precision, units)} allowance")
-        detail = " + ".join(parts) if len(parts) > 1 else ""
+        detail = _format_breakdown(_start_cut_parts(data), data)
         if detail:
             html += f"<li>Note: First {format_length(start_cut, precision, units)} is extra material "
             html += f"({detail} — cut off after bending)</li>\n"
@@ -325,19 +351,9 @@ def _generate_procedure(data: BendSheetData) -> str:
 
     if end_cut > 0:
         # Explain what's included in the end cut
-        parts = []
-        if data.has_synthetic_tail and data.tail_cut_position is not None:
-            tail_material = data.total_cut_length - data.tail_cut_position
-            parts.append(f"{format_length(tail_material, precision, units)} synthetic tail")
-        elif data.has_tail_extension:
-            parts.append(f"{format_length(data.extra_tail_material, precision, units)} tail extension")
-        if data.effective_end_allowance > 0:
-            parts.append(f"{format_length(data.effective_end_allowance, precision, units)} allowance")
-        detail = " + ".join(parts) if len(parts) > 1 else ""
-        if detail and len(parts) > 1:
-            html += f"<li>Cut off {format_length(end_cut, precision, units)} from end of tube ({detail})</li>\n"
-        else:
-            html += f"<li>Cut off {format_length(end_cut, precision, units)} from end of tube</li>\n"
+        detail = _format_breakdown(_end_cut_parts(data), data)
+        html += f"<li>Cut off {format_length(end_cut, precision, units)} from end of tube"
+        html += f" ({detail})</li>\n" if detail else "</li>\n"
 
     html += "</ol>\n</div>\n<hr>\n"
     return html

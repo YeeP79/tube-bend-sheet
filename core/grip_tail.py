@@ -26,7 +26,8 @@ class MaterialCalculation:
         synthetic_tail_material: Material added for paths ending with arc
         has_synthetic_grip: Whether synthetic grip material was added
         has_synthetic_tail: Whether synthetic tail material was added
-        grip_cut_position: Position to cut grip material from start (if synthetic)
+        grip_cut_position: Amount to cut from the start (if synthetic grip);
+            always equal to ``start_offset`` (grip + effective start allowance)
         grip_violations: List of straight section numbers shorter than min_grip
         tail_violation: Whether last straight is shorter than min_tail
         extra_tail_material: Extra material to add at the end (tail extension)
@@ -49,6 +50,58 @@ class MaterialCalculation:
     tail_cut_position: float | None = None
     effective_start_allowance: float = 0.0
     effective_end_allowance: float = 0.0
+
+    @property
+    def start_offset(self) -> float:
+        """Material on the tube ahead of the path geometry while bending.
+
+        Grip extension plus the effective start allowance. Both are left on
+        the tube during bending and cut off afterwards, so every position
+        measured from the physical start of the tube (segments, marks, tail
+        cut) is offset by this amount. End allowance never contributes.
+        """
+        return self.extra_material + self.effective_start_allowance
+
+    @property
+    def end_offset(self) -> float:
+        """Material on the tube past the end of the path geometry.
+
+        Synthetic tail (path ends with an arc) plus tail extension (last
+        straight shorter than min tail) plus the effective end allowance,
+        each counted once. Cut off from the end after bending.
+        """
+        return (
+            self.synthetic_tail_material
+            + self.extra_tail_material
+            + self.effective_end_allowance
+        )
+
+
+def calculate_cut_totals(
+    total_centerline: float,
+    material: MaterialCalculation,
+) -> tuple[float, float | None]:
+    """Calculate the total cut length and the tail cut position.
+
+    The physical tube is laid out as start_offset + path centerline +
+    end_offset, so every cut amount on the sheet is derived from the same
+    three numbers and they always sum to the cut length.
+
+    Args:
+        total_centerline: Path centerline length (straights + arcs)
+        material: Material calculation results
+
+    Returns:
+        Tuple of (total_cut_length, tail_cut_position). tail_cut_position is
+        the position from the physical start of the tube where the path ends,
+        or None when there is no tail material (synthetic or extension).
+    """
+    path_end: float = material.start_offset + total_centerline
+    total_cut_length: float = path_end + material.end_offset
+    tail_cut_position: float | None = None
+    if material.has_synthetic_tail or material.has_tail_extension:
+        tail_cut_position = path_end
+    return total_cut_length, tail_cut_position
 
 
 def calculate_material_requirements(
@@ -95,7 +148,6 @@ def calculate_material_requirements(
     if starts_with_arc and min_grip > 0:
         synthetic_grip_material = min_grip
         has_synthetic_grip = True
-        grip_cut_position = min_grip
 
     # Handle path ending with bend - add synthetic tail material
     synthetic_tail_material: float = 0.0
@@ -106,6 +158,8 @@ def calculate_material_requirements(
     # Handle single-arc paths (no straights) - use synthetic grip/tail only
     if not straights:
         # No straights means no extensions needed, allowances apply normally
+        if has_synthetic_grip:
+            grip_cut_position = synthetic_grip_material + start_allowance
         return MaterialCalculation(
             extra_material=synthetic_grip_material,
             synthetic_grip_material=synthetic_grip_material,
@@ -185,6 +239,10 @@ def calculate_material_requirements(
     # If tail was extended (not synthetic), skip end allowance unless opted in
     if extra_tail_material > 0 and not add_allowance_with_tail_extension:
         effective_end_allowance = 0.0
+
+    # Cut from start = everything ahead of the path (same as start_offset)
+    if has_synthetic_grip:
+        grip_cut_position = extra_material + effective_start_allowance
 
     return MaterialCalculation(
         extra_material=extra_material,

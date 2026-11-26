@@ -17,6 +17,7 @@ from ...core import (
     build_segments_and_marks,
     validate_direction_aware,
     calculate_material_requirements,
+    calculate_cut_totals,
 )
 from ...core.compensation import calculate_compensated_angle
 from ...models import (
@@ -179,7 +180,7 @@ class BendSheetGenerator:
 
         # Build segments and mark positions
         segments, mark_positions = build_segments_and_marks(
-            straights, bends, material.extra_material, params.die_offset
+            straights, bends, material.start_offset, params.die_offset
         )
 
         # Apply bender compensation if enabled
@@ -291,7 +292,7 @@ class BendSheetGenerator:
         )
 
         segments, mark_positions = build_segments_and_marks(
-            straights, bends, material.extra_material, params.die_offset
+            straights, bends, material.start_offset, params.die_offset
         )
 
         compensation_warnings = self._apply_compensation(mark_positions, params)
@@ -380,23 +381,9 @@ class BendSheetGenerator:
         total_arcs: float = sum(b.arc_length for b in bends)
         total_centerline: float = total_straights + total_arcs
 
-        total_cut_length: float = (
-            total_centerline
-            + material.extra_material
-            + material.extra_tail_material
-            + material.synthetic_tail_material
-            + material.effective_start_allowance
-            + material.effective_end_allowance
+        total_cut_length, tail_cut_position = calculate_cut_totals(
+            total_centerline, material
         )
-
-        # Tail cut position for post-bend trimming
-        tail_cut_position: float | None = None
-        if material.has_synthetic_tail or material.has_tail_extension:
-            tail_cut_position = (
-                total_centerline
-                + material.extra_material
-                + material.effective_start_allowance
-            )
 
         return total_centerline, total_cut_length, tail_cut_position
 
@@ -492,6 +479,7 @@ class BendSheetGenerator:
             start_allowance=params.start_allowance,
             end_allowance=params.end_allowance,
             extra_tail_material=material.extra_tail_material,
+            synthetic_tail_material=material.synthetic_tail_material,
             has_tail_extension=material.has_tail_extension,
             effective_start_allowance=material.effective_start_allowance,
             effective_end_allowance=material.effective_end_allowance,

@@ -3,7 +3,11 @@ Tests for grip/tail material calculation module.
 
 Run with: pytest tests/test_grip_tail.py -v
 """
-from core.grip_tail import MaterialCalculation, calculate_material_requirements
+from core.grip_tail import (
+    MaterialCalculation,
+    calculate_cut_totals,
+    calculate_material_requirements,
+)
 from models import StraightSection
 
 
@@ -725,3 +729,244 @@ class TestAllowanceWithExtensions:
         assert result.extra_tail_material == 2.5
         assert result.effective_start_allowance == 0.5
         assert result.effective_end_allowance == 0.5
+
+
+class TestStartOffset:
+    """Test MaterialCalculation.start_offset.
+
+    start_offset is the total material physically present ahead of the path
+    geometry while bending (grip extension + effective start allowance).
+    Mark positions are measured from the physical start of the tube, so they
+    must be offset by exactly this amount.
+    """
+
+    def test_start_offset_is_allowance_when_no_grip_extension(self) -> None:
+        """No grip extension: offset equals the start allowance."""
+        straights = [make_straight(1, 10.0), make_straight(2, 8.0)]
+        result = calculate_material_requirements(
+            straights=straights,
+            min_grip=6.0,
+            min_tail=6.0,
+            die_offset=2.0,
+            starts_with_arc=False,
+            ends_with_arc=False,
+            start_allowance=0.5,
+        )
+        assert result.extra_material == 0.0
+        assert result.start_offset == 0.5
+
+    def test_start_offset_is_grip_when_allowance_skipped(self) -> None:
+        """Grip extended and allowance not opted in: offset is grip only."""
+        straights = [make_straight(1, 4.0), make_straight(2, 8.0)]
+        result = calculate_material_requirements(
+            straights=straights,
+            min_grip=6.0,
+            min_tail=4.0,
+            die_offset=2.0,
+            starts_with_arc=False,
+            ends_with_arc=False,
+            start_allowance=0.5,
+        )
+        assert result.effective_start_allowance == 0.0
+        assert result.start_offset == 4.0
+
+    def test_start_offset_is_grip_plus_allowance_when_opted_in(self) -> None:
+        """Grip extended and allowance opted in: offset is grip + allowance."""
+        straights = [make_straight(1, 4.0), make_straight(2, 8.0)]
+        result = calculate_material_requirements(
+            straights=straights,
+            min_grip=6.0,
+            min_tail=4.0,
+            die_offset=2.0,
+            starts_with_arc=False,
+            ends_with_arc=False,
+            start_allowance=0.5,
+            add_allowance_with_grip_extension=True,
+        )
+        assert result.start_offset == 4.5
+
+    def test_start_offset_ignores_end_allowance(self) -> None:
+        """End allowance is at the far end and never shifts the start."""
+        straights = [make_straight(1, 10.0), make_straight(2, 8.0)]
+        result = calculate_material_requirements(
+            straights=straights,
+            min_grip=6.0,
+            min_tail=6.0,
+            die_offset=2.0,
+            starts_with_arc=False,
+            ends_with_arc=False,
+            end_allowance=0.75,
+        )
+        assert result.effective_end_allowance == 0.75
+        assert result.start_offset == 0.0
+
+    def test_start_offset_synthetic_grip_with_allowance_opted_in(self) -> None:
+        """Path starting with arc: synthetic grip + opted-in allowance."""
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 8.0)],
+            min_grip=6.0,
+            min_tail=0.0,
+            die_offset=0.5,
+            starts_with_arc=True,
+            ends_with_arc=False,
+            start_allowance=0.5,
+            add_allowance_with_grip_extension=True,
+        )
+        assert result.extra_material == 6.0
+        assert result.start_offset == 6.5
+
+    def test_start_offset_no_straights_includes_allowance(self) -> None:
+        """Single-arc path (no straights): allowance applies to the offset."""
+        result = calculate_material_requirements(
+            straights=[],
+            min_grip=6.0,
+            min_tail=6.0,
+            die_offset=0.5,
+            starts_with_arc=True,
+            ends_with_arc=True,
+            start_allowance=0.5,
+        )
+        assert result.start_offset == 6.5
+
+    def test_start_offset_zero_by_default(self) -> None:
+        """No grip extension and no allowance: offset is zero."""
+        straights = [make_straight(1, 10.0), make_straight(2, 8.0)]
+        result = calculate_material_requirements(
+            straights=straights,
+            min_grip=6.0,
+            min_tail=6.0,
+            die_offset=2.0,
+            starts_with_arc=False,
+            ends_with_arc=False,
+        )
+        assert result.start_offset == 0.0
+
+
+class TestGripCutPositionMatchesStartOffset:
+    """grip_cut_position (cut from start) must equal start_offset."""
+
+    def test_synthetic_grip_without_allowance(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 8.0)],
+            min_grip=6.0, min_tail=0.0, die_offset=0.5,
+            starts_with_arc=True, ends_with_arc=False,
+        )
+        assert result.grip_cut_position == 6.0
+        assert result.grip_cut_position == result.start_offset
+
+    def test_synthetic_grip_with_opted_in_allowance(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 8.0)],
+            min_grip=6.0, min_tail=0.0, die_offset=0.5,
+            starts_with_arc=True, ends_with_arc=False,
+            start_allowance=0.5, add_allowance_with_grip_extension=True,
+        )
+        assert result.grip_cut_position == 6.5
+        assert result.grip_cut_position == result.start_offset
+
+    def test_synthetic_grip_allowance_skipped_by_default(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 8.0)],
+            min_grip=6.0, min_tail=0.0, die_offset=0.5,
+            starts_with_arc=True, ends_with_arc=False,
+            start_allowance=0.5,
+        )
+        assert result.effective_start_allowance == 0.0
+        assert result.grip_cut_position == 6.0
+
+    def test_no_straights_synthetic_grip_includes_allowance(self) -> None:
+        result = calculate_material_requirements(
+            straights=[],
+            min_grip=6.0, min_tail=6.0, die_offset=0.5,
+            starts_with_arc=True, ends_with_arc=True,
+            start_allowance=0.5,
+        )
+        assert result.grip_cut_position == result.start_offset == 6.5
+
+    def test_no_synthetic_grip_has_no_cut_position(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 10.0), make_straight(2, 8.0)],
+            min_grip=6.0, min_tail=4.0, die_offset=0.5,
+            starts_with_arc=False, ends_with_arc=False,
+            start_allowance=0.5,
+        )
+        assert result.grip_cut_position is None
+
+
+class TestEndOffset:
+    """end_offset = synthetic tail + tail extension + effective end allowance."""
+
+    def test_synthetic_tail_plus_end_allowance(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 10.0), make_straight(2, 8.0)],
+            min_grip=6.0, min_tail=4.0, die_offset=0.5,
+            starts_with_arc=False, ends_with_arc=True,
+            end_allowance=0.5,
+        )
+        assert result.synthetic_tail_material == 4.0
+        assert result.effective_end_allowance == 0.5
+        assert result.end_offset == 4.5
+
+    def test_tail_extension_allowance_skipped(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 10.0), make_straight(2, 2.0)],
+            min_grip=6.0, min_tail=4.0, die_offset=0.5,
+            starts_with_arc=False, ends_with_arc=False,
+            end_allowance=0.5,
+        )
+        assert result.extra_tail_material == 2.0
+        assert result.end_offset == 2.0
+
+    def test_tail_extension_allowance_opted_in(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 10.0), make_straight(2, 2.0)],
+            min_grip=6.0, min_tail=4.0, die_offset=0.5,
+            starts_with_arc=False, ends_with_arc=False,
+            end_allowance=0.5, add_allowance_with_tail_extension=True,
+        )
+        assert result.end_offset == 2.5
+
+    def test_end_offset_ignores_start_material(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 4.0), make_straight(2, 8.0)],
+            min_grip=6.0, min_tail=4.0, die_offset=0.5,
+            starts_with_arc=False, ends_with_arc=False,
+            start_allowance=0.5, add_allowance_with_grip_extension=True,
+        )
+        assert result.end_offset == 0.0
+
+
+class TestCalculateCutTotals:
+    """calculate_cut_totals: total cut length and tail cut position."""
+
+    def test_cut_length_is_start_plus_centerline_plus_end(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 4.0), make_straight(2, 8.0)],
+            min_grip=6.0, min_tail=4.0, die_offset=0.5,
+            starts_with_arc=False, ends_with_arc=True,
+            start_allowance=0.5, end_allowance=0.25,
+            add_allowance_with_grip_extension=True,
+        )
+        total, tail_cut = calculate_cut_totals(20.0, result)
+        # grip 2.5 + allowance 0.5 + centerline 20 + synthetic tail 4 + 0.25
+        assert total == 27.25
+        assert tail_cut == 23.0
+        assert total - tail_cut == result.end_offset
+
+    def test_no_tail_material_has_no_tail_cut_position(self) -> None:
+        result = calculate_material_requirements(
+            straights=[make_straight(1, 10.0), make_straight(2, 8.0)],
+            min_grip=6.0, min_tail=4.0, die_offset=0.5,
+            starts_with_arc=False, ends_with_arc=False,
+            end_allowance=0.5,
+        )
+        total, tail_cut = calculate_cut_totals(20.0, result)
+        assert total == 20.5
+        assert tail_cut is None
+
+    def test_zero_centerline(self) -> None:
+        result = calculate_material_requirements(
+            straights=[], min_grip=0.0, min_tail=0.0, die_offset=0.0,
+            starts_with_arc=False, ends_with_arc=False,
+        )
+        assert calculate_cut_totals(0.0, result) == (0.0, None)

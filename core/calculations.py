@@ -280,7 +280,9 @@ def build_segments_and_marks(
     Args:
         straights: List of straight sections
         bends: List of bend data
-        extra_material: Extra grip material at start
+        extra_material: Total material on the tube ahead of the path geometry
+            (grip extension + effective start allowance; see
+            ``MaterialCalculation.start_offset``)
         die_offset: Die offset in display units
 
     Returns:

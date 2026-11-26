@@ -125,6 +125,7 @@ class MaterialInfo:
     start_allowance: float = 0.0
     end_allowance: float = 0.0
     extra_tail_material: float = 0.0
+    synthetic_tail_material: float = 0.0
     has_tail_extension: bool = False
     effective_start_allowance: float = 0.0
     effective_end_allowance: float = 0.0
@@ -188,6 +189,7 @@ class BendSheetData:
     start_allowance: float = 0.0
     end_allowance: float = 0.0
     extra_tail_material: float = 0.0
+    synthetic_tail_material: float = 0.0
     has_tail_extension: bool = False
     effective_start_allowance: float = 0.0
     effective_end_allowance: float = 0.0
@@ -197,6 +199,29 @@ class BendSheetData:
     material_type: str = ""
     apply_compensation: bool = False
     compensation_warnings: list[str] = field(default_factory=list)
+
+    @property
+    def start_offset(self) -> float:
+        """Material on the tube ahead of the path geometry while bending.
+
+        Grip extension plus the effective start allowance. Segment and mark
+        positions are measured from the physical start of the tube and so
+        include this offset; subtract it to show pure path geometry.
+        """
+        return self.extra_material + self.effective_start_allowance
+
+    @property
+    def end_offset(self) -> float:
+        """Material on the tube past the end of the path geometry.
+
+        Synthetic tail plus tail extension plus the effective end allowance,
+        each counted once. This is the amount cut from the end after bending.
+        """
+        return (
+            self.synthetic_tail_material
+            + self.extra_tail_material
+            + self.effective_end_allowance
+        )
 
     # --- Sub-group accessors (populated by from_groups or lazily) ---
 
@@ -260,6 +285,7 @@ class BendSheetData:
             start_allowance=self.start_allowance,
             end_allowance=self.end_allowance,
             extra_tail_material=self.extra_tail_material,
+            synthetic_tail_material=self.synthetic_tail_material,
             has_tail_extension=self.has_tail_extension,
             effective_start_allowance=self.effective_start_allowance,
             effective_end_allowance=self.effective_end_allowance,
@@ -330,6 +356,7 @@ class BendSheetData:
             start_allowance=material.start_allowance,
             end_allowance=material.end_allowance,
             extra_tail_material=material.extra_tail_material,
+            synthetic_tail_material=material.synthetic_tail_material,
             has_tail_extension=material.has_tail_extension,
             effective_start_allowance=material.effective_start_allowance,
             effective_end_allowance=material.effective_end_allowance,

@@ -5,7 +5,10 @@ Run with: pytest tests/ -v
 """
 from dataclasses import dataclass
 
+import pytest
+
 from core.calculations import build_segments_and_marks, validate_clr_consistency
+from core.grip_tail import calculate_material_requirements
 from core.direction_validation import (
     validate_grip_for_direction,
     validate_direction_aware,
@@ -704,3 +707,125 @@ class TestSyntheticGripTailFields:
         assert data.has_synthetic_tail is False
         assert data.grip_cut_position is None
         assert data.tail_cut_position is None
+
+
+class TestMarksWithStartAllowance:
+    """Mark positions must account for material ahead of the path geometry.
+
+    Marks are measured from the physical start of the tube. A start allowance
+    is material left on the tube during bending and cut off afterwards, so it
+    shifts every mark by exactly the effective start allowance. End allowance
+    sits past the last bend and must never move a mark.
+
+    Reproduces the reported sheet: three straights with two 60 degree bends.
+    """
+
+    DIE_OFFSET = 0.709
+    MIN_GRIP = 3.75
+    MIN_TAIL = 6.5
+    ARC = 5.7596
+
+    def _path(self) -> tuple[list[StraightSection], list[BendData]]:
+        straights = [
+            make_straight(1, 10.7854),
+            make_straight(2, 20.3625),
+            make_straight(3, 10.7854),
+        ]
+        bends = [
+            BendData(number=1, angle=60.0, rotation=None, arc_length=self.ARC),
+            BendData(number=2, angle=60.0, rotation=0.0, arc_length=self.ARC),
+        ]
+        return straights, bends
+
+    def _marks(
+        self,
+        start_allowance: float = 0.0,
+        end_allowance: float = 0.0,
+        min_grip: float = MIN_GRIP,
+        add_allowance_with_grip_extension: bool = False,
+    ) -> tuple[list[float], list[tuple[float, float]], float]:
+        """Run the generator's material -> marks pipeline.
+
+        Returns (mark positions, segment (start, end) pairs, start offset).
+        """
+        straights, bends = self._path()
+        material = calculate_material_requirements(
+            straights=straights,
+            min_grip=min_grip,
+            min_tail=self.MIN_TAIL,
+            die_offset=self.DIE_OFFSET,
+            starts_with_arc=False,
+            ends_with_arc=False,
+            start_allowance=start_allowance,
+            end_allowance=end_allowance,
+            add_allowance_with_grip_extension=add_allowance_with_grip_extension,
+        )
+        segments, marks = build_segments_and_marks(
+            straights, bends, material.start_offset, self.DIE_OFFSET
+        )
+        return (
+            [m.mark_position for m in marks],
+            [(s.starts_at, s.ends_at) for s in segments],
+            material.start_offset,
+        )
+
+    def test_no_allowance_baseline_marks(self) -> None:
+        """Baseline: no allowance gives the known mark positions."""
+        marks, _segs, offset = self._marks()
+        assert offset == 0.0
+        assert marks[0] == pytest.approx(10.0764, abs=1e-4)
+        assert marks[1] == pytest.approx(36.1985, abs=1e-4)
+
+    def test_start_allowance_shifts_every_mark(self) -> None:
+        """Each mark moves by exactly the start allowance."""
+        base, _s, _o = self._marks()
+        marks, _segs, offset = self._marks(start_allowance=0.5, end_allowance=0.5)
+        assert offset == 0.5
+        assert marks[0] == pytest.approx(10.5764, abs=1e-4)
+        assert marks[1] == pytest.approx(36.6985, abs=1e-4)
+        for b, m in zip(base, marks, strict=True):
+            assert m - b == pytest.approx(0.5, abs=1e-9)
+
+    def test_start_allowance_shifts_every_segment(self) -> None:
+        """Segment starts/ends move by the same offset as the marks."""
+        _b, base_segs, _o = self._marks()
+        _m, segs, _off = self._marks(start_allowance=0.5)
+        assert segs[0][0] == pytest.approx(0.5)
+        for (bs, be), (s, e) in zip(base_segs, segs, strict=True):
+            assert s - bs == pytest.approx(0.5, abs=1e-9)
+            assert e - be == pytest.approx(0.5, abs=1e-9)
+
+    def test_end_allowance_does_not_move_marks(self) -> None:
+        """End allowance alone leaves every mark unchanged."""
+        base, base_segs, _o = self._marks()
+        marks, segs, offset = self._marks(end_allowance=0.75)
+        assert offset == 0.0
+        assert marks == pytest.approx(base, abs=1e-12)
+        assert segs == base_segs
+
+    def test_grip_extension_behavior_unchanged(self) -> None:
+        """Grip extension without allowance offsets marks by the grip only."""
+        # first_feed = 10.7854 - 0.709 = 10.0764 -> min_grip 12 needs 1.9236
+        base, _s, _o = self._marks()
+        marks, _segs, offset = self._marks(min_grip=12.0)
+        assert offset == pytest.approx(1.9236, abs=1e-9)
+        for b, m in zip(base, marks, strict=True):
+            assert m - b == pytest.approx(1.9236, abs=1e-9)
+
+    def test_grip_extension_skips_allowance_by_default(self) -> None:
+        """Grip extended: effective start allowance is 0, marks ignore it."""
+        grip_only, _s, _o = self._marks(min_grip=12.0)
+        marks, _segs, offset = self._marks(min_grip=12.0, start_allowance=0.5)
+        assert offset == pytest.approx(1.9236, abs=1e-9)
+        assert marks == pytest.approx(grip_only, abs=1e-12)
+
+    def test_grip_extension_with_opted_in_allowance(self) -> None:
+        """Grip extended + opted-in allowance: marks shift by grip + allowance."""
+        base, _s, _o = self._marks()
+        marks, _segs, offset = self._marks(
+            min_grip=12.0, start_allowance=0.5,
+            add_allowance_with_grip_extension=True,
+        )
+        assert offset == pytest.approx(2.4236, abs=1e-9)
+        for b, m in zip(base, marks, strict=True):
+            assert m - b == pytest.approx(2.4236, abs=1e-9)
