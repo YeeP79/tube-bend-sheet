@@ -1,0 +1,224 @@
+"""``tubefab_cope_template``: notcher settings and the 1:1 wrap template for a coped tube end.
+
+Calls the add-in's cope core (calculate_cope, generate_cope_svg) unchanged, so its conventions
+hold: the saddle formula is the source of truth, the printed profile is reflected for wrapping
+outside-surface-out, depth is measured from the long point, and the seam falls in the widest gap.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from bsw_contract import CallContext, JsonObject, Tool
+
+from ..core.cope_math import calculate_cope
+from ..core.cope_template import apex_angle, cope_depth, generate_cope_svg
+from ..core.formatting import format_length
+from ..models.cope_data import CopePass, CopeResult, ReceivingTube
+from ..models.types import Vector3D
+from ..models.units import UnitConfig
+from .output_files import output_path
+from .units import RESULT_DECIMALS, UNITS_SCHEMA, precision_arg, unit_config
+from .values import number
+
+CM_PER_INCH = 2.54
+TEMPLATE_UNIT = '"'
+"""The template is drawn 1:1 in inches, so the cope is computed in inches."""
+
+VECTOR_SCHEMA: JsonObject = {
+    'type': 'array',
+    'items': {'type': 'number'},
+    'minItems': 3,
+    'maxItems': 3,
+}
+
+DESCRIPTION = (
+    "Cope a tube end where it meets one or more receiving tubes: notcher angle (offset from "
+    "perpendicular, 0 = T-joint) and rotation mark per pass, method (A single pass / B multi-pass "
+    "/ C shallow receiver), depth from the long point, warnings, and optionally the printable 1:1 "
+    "wrap template (.svg). Geometry as vectors in any frame: tube_direction points along the tube "
+    "INTO the joint; each receiver has an OD and its axis; reference is the back-of-bend direction "
+    "(the REF line), omitted for a straight tube. Same calculation as the add-in."
+)
+
+INPUT_SCHEMA: JsonObject = {
+    'type': 'object',
+    'properties': {
+        'units': UNITS_SCHEMA,
+        'precision': {'type': 'integer', 'description': 'Display precision, as tubefab_bend_sheet.'},
+        'tube_od': {'type': 'number', 'exclusiveMinimum': 0},
+        'tube_direction': {
+            **VECTOR_SCHEMA,
+            'description': 'Along the coped tube, pointing into the joint.',
+        },
+        'reference': {
+            **VECTOR_SCHEMA,
+            'description': 'Back of the nearest bend (the REF line). Omit for a straight tube.',
+        },
+        'receivers': {
+            'type': 'array',
+            'minItems': 1,
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'od': {'type': 'number', 'exclusiveMinimum': 0},
+                    'axis': VECTOR_SCHEMA,
+                    'name': {'type': 'string'},
+                },
+                'required': ['od', 'axis'],
+                'additionalProperties': False,
+            },
+        },
+        'tube_name': {'type': 'string', 'default': 'Tube'},
+        'node_label': {'type': 'string', 'default': ''},
+        'location': {'type': 'string', 'default': ''},
+        'waste_side': {
+            'type': 'string',
+            'enum': ['top', 'bottom'],
+            'default': 'top',
+            'description': 'top: template edge flush with the tube end; bottom: setback (reusable).',
+        },
+        'svg_file': {
+            'type': 'string',
+            'description': "Write the 1:1 wrap template here (.svg). A relative name goes in the "
+            "bridge's files directory.",
+        },
+    },
+    'required': ['tube_od', 'tube_direction', 'receivers'],
+    'additionalProperties': False,
+}
+
+
+def vector(value: object, what: str) -> Vector3D:
+    """Return a 3-number list as a vector.
+
+    Args:
+        value: The argument value
+        what: Its name, for the error
+
+    Returns:
+        The vector
+
+    Raises:
+        ValueError: If it is not three numbers
+    """
+    if not isinstance(value, list) or len(value) != 3:  # noqa: PLR2004 - x, y, z
+        raise ValueError(f'{what} must be three numbers [x, y, z], got {value!r}')
+    x, y, z = (number(item, what) for item in value)
+    return (x, y, z)
+
+
+def _inches_per_unit(units: UnitConfig) -> float:
+    return 1.0 / (CM_PER_INCH * units.cm_to_unit)
+
+
+def _receivers(raw: object, to_inches: float) -> list[ReceivingTube]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError('receivers must be a non-empty list')
+    receivers: list[ReceivingTube] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ValueError(f'receiver {index + 1} must be an object')
+        name = item.get('name')
+        receivers.append(ReceivingTube(
+            vector=vector(item.get('axis'), f'receiver {index + 1} axis'),
+            od=number(item.get('od'), f'receiver {index + 1} od') * to_inches,
+            name=name if isinstance(name, str) and name else f'Receiver {index + 1}',
+        ))
+    return receivers
+
+
+def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObject:
+    """The tool result: the notcher setup and template facts, in the caller's units.
+
+    Args:
+        result: The cope calculation, in inches
+        units: The caller's units
+        precision: Display precision
+
+    Returns:
+        Method, passes, depth, apex and warnings
+    """
+    from_inches = CM_PER_INCH * units.cm_to_unit
+
+    def length(inches: float) -> JsonObject:
+        value = inches * from_inches
+        return {
+            'value': round(value, RESULT_DECIMALS),
+            'display': format_length(value, precision, units),
+        }
+
+    def cope_pass(item: CopePass) -> JsonObject:
+        return {
+            'receiver': item.receiver_name,
+            'notcher_angle': round(item.notcher_angle, 2),
+            'rotation_mark': round(item.rotation_mark, 1),
+            'plunge_depth': length(item.plunge_depth),
+            'holesaw_depth_required': length(item.holesaw_depth_required),
+            'holesaw_warning': item.holesaw_warning,
+            'pass_through': item.is_pass_through,
+            'dominant': item.dominant,
+        }
+
+    return {
+        'units': units.unit_name,
+        'method': result.method,
+        'method_description': result.method_description,
+        'multi_pass': result.is_multi_pass,
+        'passes': [cope_pass(item) for item in result.passes],
+        'cope_depth': length(cope_depth(result.z_profile)),
+        'apex_deg_from_ref': apex_angle(result.z_profile),
+        'has_bend_reference': result.has_bend_reference,
+        'reference_description': result.reference_description,
+        'warnings': list(result.warnings),
+        'warnings_units': 'in',
+    }
+
+
+def make_cope_tool() -> Tool:
+    """Build the tool.
+
+    Returns:
+        The tool
+    """
+
+    def handler(args: JsonObject, ctx: CallContext) -> JsonObject:
+        units = unit_config(args)
+        precision = precision_arg(args, units)
+        to_inches = _inches_per_unit(units)
+        od_in = number(args.get('tube_od'), 'tube_od') * to_inches
+        reference_raw = args.get('reference')
+        reference = None if reference_raw is None else vector(reference_raw, 'reference')
+        result = calculate_cope(
+            v1=vector(args.get('tube_direction'), 'tube_direction'),
+            od1=od_in,
+            receiving_tubes=_receivers(args.get('receivers'), to_inches),
+            reference_vector=reference,
+            unit_label=TEMPLATE_UNIT,
+        )
+        summary = summarize(result, units, precision)
+        summary['svg_file'] = None
+        requested = args.get('svg_file')
+        if isinstance(requested, str):
+            waste_side = 'bottom' if args.get('waste_side') == 'bottom' else 'top'
+            svg = generate_cope_svg(
+                result,
+                od_in,
+                str(args.get('tube_name', 'Tube')),
+                str(args.get('node_label', '')),
+                has_bends=reference is not None,
+                location=str(args.get('location', '')),
+                waste_side=waste_side,
+            )
+            path: Path = output_path(requested, ctx.files_dir, '.svg')
+            path.write_text(svg, encoding='utf-8')
+            ctx.log(f'cope template written to {path}')
+            summary['svg_file'] = str(path)
+        return summary
+
+    return Tool(
+        name='cope_template',
+        description=DESCRIPTION,
+        input_schema=INPUT_SCHEMA,
+        handler=handler,
+    )

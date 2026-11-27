@@ -85,12 +85,12 @@ def generate_cope_svg(
     # larger receiver leaves a floor under the whole curve.  The bend sheet
     # cut length runs to the cope's long point, so measure depth from there.
     z_floor = min(profile) if profile else 0.0
-    profile = [z - z_floor for z in profile]  # max(profile) == _cope_depth()
+    profile = [z - z_floor for z in profile]  # max(profile) == cope_depth()
 
     # Rotate so the template seam (left/right paper edge) falls in the
     # widest gap between the dashed REF / 90° / APEX lines.
-    apex = _apex_angle(profile)
-    seam = _choose_seam_angle(apex)
+    apex = apex_angle(profile)
+    seam = choose_seam_angle(apex)
     display_profile = profile[seam:] + profile[:seam]
     ref_idx = (360 - seam) % 360
     grid_idxs = [(90 - seam) % 360, (270 - seam) % 360]
@@ -285,7 +285,7 @@ def _mark_vs_apex_hint(result: CopeResult, rotation_mark: float) -> str:
     For a single receiver the deepest cut (APEX) sits 180° from the rotation
     mark, so aligning the mark with APEX would rotate the tube half a turn.
     """
-    apex = _apex_angle(result.z_profile)
+    apex = apex_angle(result.z_profile)
     if apex is None:
         return ""
     diff = abs((apex - rotation_mark) % 360.0 - 180.0)
@@ -294,7 +294,7 @@ def _mark_vs_apex_hint(result: CopeResult, rotation_mark: float) -> str:
     return ""
 
 
-def _cope_depth(z_profile: list[float]) -> float:
+def cope_depth(z_profile: list[float]) -> float:
     """Cope depth from the long point (tube end) to the deepest cut.
 
     The saddle formula's z is measured from the receiver's axis crossing,
@@ -306,14 +306,14 @@ def _cope_depth(z_profile: list[float]) -> float:
     return max(z_profile) - min(z_profile)
 
 
-def _apex_angle(profile: list[float]) -> int | None:
+def apex_angle(profile: list[float]) -> int | None:
     """Angle (degrees from REF) of the deepest point, or None if no profile."""
     if not profile:
         return None
     return max(range(len(profile)), key=lambda i: profile[i]) % 360
 
 
-def _choose_seam_angle(apex: int | None) -> int:
+def choose_seam_angle(apex: int | None) -> int:
     """Pick where the template's paper edges fall around the tube.
 
     The left and right edges of the wrap template meet at one angle (the
@@ -654,7 +654,7 @@ def _add_info_section(
         line_y += 0.15
 
     # Cope depth
-    max_z = _cope_depth(result.z_profile)
+    max_z = cope_depth(result.z_profile)
     _add_text(svg, x, line_y, f"Cope depth: {max_z:.3f}\" from tube end",
               _FONT_SIZE_SMALL, "#333333", "start")
     line_y += 0.15
@@ -714,7 +714,7 @@ def _add_info_section(
 
     # Print verification
     circumference = math.pi * od1
-    max_z = _cope_depth(result.z_profile)
+    max_z = cope_depth(result.z_profile)
     line_y += 0.1
     line_y = _add_print_verification(svg, x, line_y, circumference)
     line_y += 0.1
@@ -945,7 +945,7 @@ def _add_reference_diagram(
                       _FONT_SIZE_SMALL, _WARNING_COLOR, "middle")
 
     # Deepest cut — the same point as the template's APEX line
-    apex = _apex_angle(result.z_profile)
+    apex = apex_angle(result.z_profile)
     if apex is not None:
         apex_rad = math.radians(apex)
         _add_dashed_line(svg, cx, cy, cx + r * math.sin(apex_rad),

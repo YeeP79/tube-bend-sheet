@@ -47,3 +47,23 @@ def from_cm(value_cm: float, units: UnitConfig) -> float:
         The length in display units, rounded to RESULT_DECIMALS
     """
     return round(value_cm * units.cm_to_unit, RESULT_DECIMALS)
+
+
+def precision_arg(args: dict[str, object], units: UnitConfig) -> int:
+    """Return the ``precision`` argument, defaulting to the unit's default (1/16" or 0.1 mm).
+
+    Args:
+        args: Tool arguments
+        units: The caller's units
+
+    Returns:
+        The display precision
+
+    Raises:
+        ValueError: If it is not one of the unit's valid precisions
+    """
+    value = args.get('precision', units.default_precision)
+    if isinstance(value, bool) or not isinstance(value, int) or value not in units.valid_precisions:
+        allowed = ', '.join(str(p) for p in units.valid_precisions)
+        raise ValueError(f'precision for {units.unit_name} must be one of {allowed}, got {value!r}')
+    return value

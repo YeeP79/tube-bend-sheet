@@ -16,11 +16,10 @@ from ..core.formatting import format_length
 from ..core.html_generator import generate_html_bend_sheet
 from ..models.bend_data import BendData, BendSheetData, StraightSection
 from ..models.bend_sheet_params import BendSheetParams
-from ..models.units import UnitConfig
 from .output_files import output_path
 from .tooling import TOOLING_ONE_OF, TOOLING_SCHEMA_PROPERTIES, Tooling, resolve_tooling
 from .values import number
-from .units import RESULT_DECIMALS, UNITS_SCHEMA, unit_config
+from .units import RESULT_DECIMALS, UNITS_SCHEMA, precision_arg, unit_config
 
 TRAVEL_DIRECTION = 'Start to End'
 OPPOSITE_DIRECTION = 'End to Start'
@@ -89,14 +88,6 @@ INPUT_SCHEMA: JsonObject = {
     'oneOf': TOOLING_ONE_OF,
     'additionalProperties': False,
 }
-
-
-def _precision(args: JsonObject, units: UnitConfig) -> int:
-    value = args.get('precision', units.default_precision)
-    if not isinstance(value, int) or value not in units.valid_precisions:
-        allowed = ', '.join(str(p) for p in units.valid_precisions)
-        raise ValueError(f"precision for {units.unit_name} must be one of {allowed}, got {value!r}")
-    return value
 
 
 def build_path(
@@ -257,7 +248,7 @@ def make_bend_sheet_tool(profiles_path: Path) -> Tool:
 
     def handler(args: JsonObject, ctx: CallContext) -> JsonObject:
         units = unit_config(args)
-        precision = _precision(args, units)
+        precision = precision_arg(args, units)
         tooling = resolve_tooling(args, units, profiles_path)
         straights, bends = build_path(args.get('straights'), args.get('bends'), tooling.clr)
         result = BendSheetPipeline(units).generate_from_data(

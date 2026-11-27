@@ -9,9 +9,9 @@ import pytest
 
 from core.cope_math import calculate_cope
 from core.cope_template import (
-    _apex_angle,
+    apex_angle,
     _label_center_x,
-    _choose_seam_angle,
+    choose_seam_angle,
     _reflect_profile,
     generate_cope_svg,
 )
@@ -485,9 +485,9 @@ class TestApexPosition:
         circumference = math.pi * od
         margin = 0.3  # _MARGIN
         profile = _reflect_profile(result.z_profile)
-        apex = _apex_angle(profile)
+        apex = apex_angle(profile)
         assert apex is not None
-        peak_idx = (apex - _choose_seam_angle(apex)) % 360
+        peak_idx = (apex - choose_seam_angle(apex)) % 360
         expected_x = margin + (peak_idx / 360.0) * circumference
         assert abs(apex_x - expected_x) < 0.05  # Allow for x_offset nudge
 
@@ -835,18 +835,18 @@ class TestChooseSeamAngle:
 
     def test_apex_opposite_ref_ties_resolve_toward_centered_ref(self):
         # Marks 0/90/180/270 → four 90° gaps; REF ends up 45° off center
-        assert _choose_seam_angle(180) == 135
+        assert choose_seam_angle(180) == 135
 
     def test_apex_on_ref_puts_ref_at_center(self):
         # Marks 0/90/270 → widest gap 90..270 → seam 180, REF centered
-        assert _choose_seam_angle(0) == 180
+        assert choose_seam_angle(0) == 180
 
     def test_no_apex(self):
-        assert _choose_seam_angle(None) == 180
+        assert choose_seam_angle(None) == 180
 
     def test_seam_never_on_a_mark(self):
         for apex in range(360):
-            seam = _choose_seam_angle(apex)
+            seam = choose_seam_angle(apex)
             for mark in (0, 90, 270, apex):
                 dist = min((seam - mark) % 360, (mark - seam) % 360)
                 assert dist >= 45
@@ -855,12 +855,12 @@ class TestChooseSeamAngle:
 class TestApexAngle:
 
     def test_empty(self):
-        assert _apex_angle([]) is None
+        assert apex_angle([]) is None
 
     def test_first_of_equal_peaks(self):
         profile = [0.0] * 360
         profile[90] = profile[270] = 2.0
-        assert _apex_angle(profile) == 90
+        assert apex_angle(profile) == 90
 
 
 class TestTemplateLayout:
