@@ -11,6 +11,7 @@ from pathlib import Path
 
 from bsw_contract import Tool
 
+from .bend_sheet_tool import make_bend_sheet_tool
 from .benders_tool import make_benders_tool
 
 
@@ -26,6 +27,7 @@ def build_tools(addin_root: Path) -> list[Tool]:
     resources = addin_root / 'resources'
     return [
         make_benders_tool(resources / 'benders.json'),
+        make_bend_sheet_tool(resources / 'benders.json'),
     ]
 
 

@@ -48,7 +48,7 @@ class TestContract:
     def test_module_meets_the_contract(self):
         manifest = check_module(bsw_module)
         assert manifest.module == 'tubefab'
-        assert [tool.name for tool in manifest.tools] == ['benders']
+        assert [tool.name for tool in manifest.tools] == ['benders', 'bend_sheet']
 
     def test_every_tool_is_pure(self):
         manifest = check_module(bsw_module)
