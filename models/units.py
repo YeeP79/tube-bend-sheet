@@ -50,9 +50,25 @@ class UnitConfig:
         Returns:
             UnitConfig with appropriate settings for the design's units
         """
-        units_mgr = design.unitsManager
-        default_units = units_mgr.defaultLengthUnits
-        
+        return cls.from_unit_name(design.unitsManager.defaultLengthUnits)
+
+    @classmethod
+    def from_unit_name(cls, unit_name: str) -> UnitConfig:
+        """
+        Build the unit configuration for a Fusion length-unit name.
+
+        Used by from_design, and directly by code that runs outside Fusion
+        (the BuildsheetWorksBridge module), so both get the same unit table.
+
+        Args:
+            unit_name: 'in', 'ft', 'mm', 'cm' or 'm'
+
+        Returns:
+            UnitConfig for that unit
+
+        Raises:
+            ValueError: If the unit is not supported
+        """
         # Map Fusion unit strings to our config
         unit_configs = {
             'in': cls(
@@ -102,11 +118,11 @@ class UnitConfig:
             ),
         }
         
-        config = unit_configs.get(default_units)
+        config = unit_configs.get(unit_name)
         if config is None:
             supported = ", ".join(sorted(unit_configs.keys()))
             raise ValueError(
-                f"Unsupported unit system: '{default_units}'. "
+                f"Unsupported unit system: '{unit_name}'. "
                 f"Supported units: {supported}"
             )
         return config

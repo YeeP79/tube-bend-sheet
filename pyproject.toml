@@ -4,6 +4,21 @@ version = "1.0.0"
 description = "Autodesk Fusion 360 add-in for tube fabrication tools"
 requires-python = ">=3.10"
 
+# Development tools. Fusion loads this folder directly and never installs these: the add-in itself
+# has no third-party dependencies. bsw_module.py (imported only by a BuildsheetWorksBridge host,
+# which provides bsw_contract) is the one place that uses the contract at run time.
+[dependency-groups]
+dev = [
+    # The BuildsheetWorksBridge module contract. bsw_module.py is built on it; at run time the
+    # bridge host provides it, so the add-in itself (TubeFabrication.py) never needs it.
+    "buildsheet-works-bridge-contract @ git+ssh://ryanhartman@localhost:2222/buildsheet-works/fusion-bridge.git@bsw-contract-v0.2.0#subdirectory=packages/bsw-contract",
+    "pytest>=8.0",
+]
+
+[tool.uv]
+# The add-in is not an installable package; uv only manages the dev tools.
+package = false
+
 [tool.mypy]
 python_version = "3.10"
 warn_return_any = true

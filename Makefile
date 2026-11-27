@@ -19,7 +19,7 @@ typecheck:
 
 # Run unit tests with pytest
 test:
-	@pytest tests/ -v --tb=short
+	@uv run pytest tests/ -v --tb=short
 
 # Run all validation (use before committing)
 validate: check lint test

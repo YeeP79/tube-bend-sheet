@@ -36,6 +36,87 @@ class ProfileLoadError(IOError):
     pass
 
 
+SUPPORTED_PROFILE_VERSIONS = frozenset({'1.0'})
+
+
+def parse_profile_data(data: object) -> tuple[list[Bender], list[str]]:
+    """
+    Parse the contents of a benders.json file.
+
+    Args:
+        data: The decoded JSON
+
+    Returns:
+        (benders, skipped): the valid benders, and one message per bender
+        that was skipped because it was invalid
+
+    Raises:
+        ProfileLoadError: If the structure or schema version is invalid
+    """
+    if not isinstance(data, dict):
+        raise ProfileLoadError(
+            "Invalid profile format: expected JSON object at root"
+        )
+
+    if 'benders' not in data:
+        raise ProfileLoadError(
+            "Invalid profile format: missing 'benders' key"
+        )
+
+    # Check schema version
+    file_version = data.get('version', '1.0')  # Default to 1.0 for legacy files
+    if file_version not in SUPPORTED_PROFILE_VERSIONS:
+        raise ProfileLoadError(
+            f"Unsupported profile schema version: {file_version}. "
+            f"Supported versions: {', '.join(sorted(SUPPORTED_PROFILE_VERSIONS))}"
+        )
+
+    benders_list = data['benders']
+    if not isinstance(benders_list, list):
+        raise ProfileLoadError(
+            "Invalid profile format: 'benders' must be a list"
+        )
+
+    benders: list[Bender] = []
+    skipped: list[str] = []
+    for i, bender_data in enumerate(benders_list):
+        try:
+            benders.append(Bender.from_dict(bender_data))
+        except (KeyError, TypeError, ValueError) as e:
+            # Skip invalid bender but continue loading others
+            skipped.append(f"Skipping invalid bender at index {i}: {e}")
+    return benders, skipped
+
+
+def read_profiles(path: Path) -> tuple[list[Bender], list[str]]:
+    """
+    Read bender profiles without ever writing.
+
+    Unlike ProfileManager.load, a missing or corrupt file is an error here,
+    never a reason to write defaults: callers outside the add-in UI (the
+    BuildsheetWorksBridge module) must not change the user's profiles.
+
+    Args:
+        path: The benders.json file
+
+    Returns:
+        (benders, skipped) as parse_profile_data returns them
+
+    Raises:
+        ProfileLoadError: If the file is missing, unreadable, not valid
+            JSON, or has an invalid structure
+    """
+    try:
+        text = path.read_text(encoding='utf-8')
+    except OSError as e:
+        raise ProfileLoadError(f"Failed to read bender profiles: {e}") from e
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ProfileLoadError(f"Bender profiles are not valid JSON: {e}") from e
+    return parse_profile_data(data)
+
+
 class ProfileManager(JsonFileStore):
     """
     Manages bender profiles stored in JSON.
@@ -48,7 +129,7 @@ class ProfileManager(JsonFileStore):
 
     FILENAME = 'benders.json'
     CURRENT_VERSION = '1.0'
-    SUPPORTED_VERSIONS = {'1.0'}
+    SUPPORTED_VERSIONS = SUPPORTED_PROFILE_VERSIONS
 
     def __init__(self, addin_path: str) -> None:
         """
@@ -93,39 +174,10 @@ class ProfileManager(JsonFileStore):
                 with open(self._file_path, encoding='utf-8') as f:
                     data = json.load(f)
 
-                # Validate top-level structure
-                if not isinstance(data, dict):
-                    raise ProfileLoadError(
-                        "Invalid profile format: expected JSON object at root"
-                    )
-
-                if 'benders' not in data:
-                    raise ProfileLoadError(
-                        "Invalid profile format: missing 'benders' key"
-                    )
-
-                # Check schema version
-                file_version = data.get('version', '1.0')  # Default to 1.0 for legacy files
-                if file_version not in self.SUPPORTED_VERSIONS:
-                    raise ProfileLoadError(
-                        f"Unsupported profile schema version: {file_version}. "
-                        f"Supported versions: {', '.join(sorted(self.SUPPORTED_VERSIONS))}"
-                    )
-
-                benders_list = data['benders']
-                if not isinstance(benders_list, list):
-                    raise ProfileLoadError(
-                        "Invalid profile format: 'benders' must be a list"
-                    )
-
-                # Parse each bender, skipping invalid ones
-                for i, bender_data in enumerate(benders_list):
-                    try:
-                        self._benders.append(Bender.from_dict(bender_data))
-                    except (KeyError, TypeError, ValueError) as e:
-                        # Skip invalid bender but continue loading others
-                        print(f"Warning: Skipping invalid bender at index {i}: {e}")
-                        continue
+                benders, skipped = parse_profile_data(data)
+                self._benders = benders
+                for warning in skipped:
+                    print(f"Warning: {warning}")
 
             except json.JSONDecodeError as e:
                 # If file is corrupted JSON, start fresh with defaults
