@@ -129,7 +129,7 @@ def run(context):
         root = design.rootComponent
         um = design.unitsManager
 
-        lines = ["units = {}".format(um.defaultLengthUnits)]
+        lines = [f"units = {um.defaultLengthUnits}"]
 
         # --- Overall extents ---
         bodies = _all_root_bodies(root)
@@ -146,14 +146,11 @@ def run(context):
                 centers.append(_bbox_center(b))
             ex = (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
             lines.append("\n--- OVERALL EXTENTS (cm) ---")
-            lines.append("X: {:.1f} .. {:.1f}  (len {:.1f})".format(
-                min(xs), max(xs), ex[0]))
-            lines.append("Y: {:.1f} .. {:.1f}  (len {:.1f})".format(
-                min(ys), max(ys), ex[1]))
-            lines.append("Z: {:.1f} .. {:.1f}  (len {:.1f})".format(
-                min(zs), max(zs), ex[2]))
+            lines.append(f"X: {min(xs):.1f} .. {max(xs):.1f}  (len {ex[0]:.1f})")
+            lines.append(f"Y: {min(ys):.1f} .. {max(ys):.1f}  (len {ex[1]:.1f})")
+            lines.append(f"Z: {min(zs):.1f} .. {max(zs):.1f}  (len {ex[2]:.1f})")
             longest = ["X", "Y", "Z"][ex.index(max(ex))]
-            lines.append("longest axis = {} (often fore/aft)".format(longest))
+            lines.append(f"longest axis = {longest} (often fore/aft)")
 
         # --- Construction planes / sketches (named datums) ---
         lines.append("\n--- NAMED CONSTRUCTION PLANES ---")
@@ -161,40 +158,37 @@ def run(context):
         if cps.count == 0:
             lines.append("  (none — model uses the global origin planes only)")
         for i in range(cps.count):
-            lines.append("  '{}'".format(cps.item(i).name))
+            lines.append(f"  '{cps.item(i).name}'")
 
         lines.append("\n--- SKETCHES ---")
         sk = root.sketches
         if sk.count == 0:
             lines.append("  (none)")
         for i in range(sk.count):
-            lines.append("  '{}'".format(sk.item(i).name))
+            lines.append(f"  '{sk.item(i).name}'")
 
         # --- Per-body centers ---
         if bodies:
             lines.append("\n--- BODY BBOX CENTERS (cm) ---")
             for b in bodies:
                 c = _bbox_center(b)
-                lines.append("  {:<16} ({:8.2f}, {:8.2f}, {:8.2f})".format(
-                    b.name[:16], c[0], c[1], c[2]))
+                lines.append(f"  {b.name[:16]:<16} ({c[0]:8.2f}, {c[1]:8.2f}, {c[2]:8.2f})")
 
             # --- Symmetry test ---
             lines.append("\n--- L/R SYMMETRY TEST (finds centerline) ---")
             best = None
             for idx, name in enumerate(("X", "Y", "Z")):
                 plane, paired, total = _symmetry_for_axis(centers, idx)
-                lines.append("  {} : mirror plane @ {:.2f}cm  pairs {}/{}".format(
-                    name, plane, paired, total))
+                lines.append(f"  {name} : mirror plane @ {plane:.2f}cm  pairs {paired}/{total}")
                 if best is None or paired > best[2]:
                     best = (name, plane, paired)
             if best and best[2] > 0:
-                lines.append("  => likely CENTERLINE: plane normal to {} at "
-                             "{:.2f}cm ({} mirror pairs)".format(
-                                 best[0], best[1], best[2]))
+                lines.append(f"  => likely CENTERLINE: plane normal to {best[0]} at "
+                             f"{best[1]:.2f}cm ({best[2]} mirror pairs)")
             else:
                 lines.append("  => no clear mirror symmetry (model may be a "
                              "half/partial, or asymmetric).")
 
         _emit("\n".join(lines), "anvil_context")
     except:
-        ui.messageBox("Failed:\n{}".format(traceback.format_exc()))
+        ui.messageBox(f"Failed:\n{traceback.format_exc()}")

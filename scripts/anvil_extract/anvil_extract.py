@@ -95,8 +95,10 @@ def _torus_bend_angle(face):
         v = adsk.core.Vector3D.create(p.x - c.x, p.y - c.y, p.z - c.z)
         d = v.x * ax.x + v.y * ax.y + v.z * ax.z
         return (v.x - d * ax.x, v.y - d * ax.y, v.z - d * ax.z)
-    a = proj(centers[0]); b = proj(centers[1])
-    ma = math.sqrt(sum(x * x for x in a)); mb = math.sqrt(sum(x * x for x in b))
+    a = proj(centers[0])
+    b = proj(centers[1])
+    ma = math.sqrt(sum(x * x for x in a))
+    mb = math.sqrt(sum(x * x for x in b))
     if ma < 1e-8 or mb < 1e-8:
         return None
     dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -118,7 +120,8 @@ def _adjacency(faces):
         for j in range(i + 1, len(faces)):
             ib, fb = faces[j]
             if _shared(fa, fb):
-                adj[ia].append(ib); adj[ib].append(ia)
+                adj[ia].append(ib)
+                adj[ib].append(ia)
     return adj
 
 
@@ -178,7 +181,8 @@ def _straight_len_and_vec(face):
         return math.sqrt(best[0]), vec
     # bbox fallback along axis
     g = face.geometry
-    ax = (g.axis.x, g.axis.y, g.axis.z); o = g.origin
+    ax = (g.axis.x, g.axis.y, g.axis.z)
+    o = g.origin
     bb = face.boundingBox
     ps = []
     for x in (bb.minPoint.x, bb.maxPoint.x):
@@ -206,16 +210,19 @@ def run(context):
     ui = app.userInterface
     try:
         if ui.activeSelections.count == 0:
-            ui.messageBox("Select a tube body first."); return
+            ui.messageBox("Select a tube body first.")
+            return
         body = _get_body(ui.activeSelections.item(0).entity)
         if body is None:
-            ui.messageBox("Could not resolve a BRepBody."); return
+            ui.messageBox("Could not resolve a BRepBody.")
+            return
 
-        L = ["body={}  faces={}".format(body.name, body.faces.count)]
+        L = [f"body={body.name}  faces={body.faces.count}"]
         od = _find_od_radius(body)
         if od is None:
-            _emit("\n".join(L + ["no cylinders"]), "anvil_extract"); return
-        L.append("OD = {:.4f}in".format(2*od/2.54))
+            _emit("\n".join(L + ["no cylinders"]), "anvil_extract")
+            return
+        L.append(f"OD = {2*od/2.54:.4f}in")
 
         cyls, tori = _classify(body, od)
         # filter artifact tori (< MIN_BEND_ANGLE_DEG)
@@ -223,29 +230,28 @@ def run(context):
         for idx, f in tori:
             a = _torus_bend_angle(f)
             (real_tori if (a is not None and a >= MIN_BEND_ANGLE_DEG) else art_tori).append((idx, f))
-        L.append("OD cylinders={}  tori total={} (real={}, artifact<3deg={})".format(
-            len(cyls), len(tori), len(real_tori), len(art_tori)))
+        L.append(f"OD cylinders={len(cyls)}  tori total={len(tori)} (real={len(real_tori)}, artifact<3deg={len(art_tori)})")
 
         adj = _adjacency(cyls + real_tori)
         ordered, dropped = _order_via_tori(cyls, real_tori, adj)
 
-        L.append("\n=== PRODUCTION-STYLE ORDERED PATH ({} faces) ===".format(len(ordered)))
+        L.append(f"\n=== PRODUCTION-STYLE ORDERED PATH ({len(ordered)} faces) ===")
         vecs = []
         straights = []
         total_cm = 0.0
         for idx, ftype, face in ordered:
             if ftype == "straight":
                 ln, vec = _straight_len_and_vec(face)
-                vecs.append(vec); straights.append((idx, ln))
+                vecs.append(vec)
+                straights.append((idx, ln))
                 total_cm += ln
-                L.append("  straight face[{}] len={:.3f}in".format(idx, ln/2.54))
+                L.append(f"  straight face[{idx}] len={ln/2.54:.3f}in")
             else:
                 ang = _torus_bend_angle(face) or 0.0
                 clr = face.geometry.majorRadius
                 arc = clr * math.radians(ang)
                 total_cm += arc
-                L.append("  BEND face[{}] angle={:.1f}deg CLR={:.3f}in arc={:.3f}in".format(
-                    idx, ang, clr/2.54, arc/2.54))
+                L.append(f"  BEND face[{idx}] angle={ang:.1f}deg CLR={clr/2.54:.3f}in arc={arc/2.54:.3f}in")
 
         # rotations between consecutive bends (cross-product method)
         if len(vecs) >= 3:
@@ -253,9 +259,9 @@ def run(context):
             for b in range(len(vecs) - 2):
                 rot = _rotation(vecs[b], vecs[b+1], vecs[b+2])
                 L.append("  bend {}: rotation={}".format(
-                    b + 2, "n/a" if rot is None else "{:.1f}deg".format(rot)))
+                    b + 2, "n/a" if rot is None else f"{rot:.1f}deg"))
 
-        L.append("\nTotal centerline (ordered path): {:.3f} in".format(total_cm/2.54))
+        L.append(f"\nTotal centerline (ordered path): {total_cm/2.54:.3f} in")
         L.append("Dropped cylinder faces (artifacts/mitered/cope): {}".format(
             sorted(dropped) if dropped else "none"))
         if dropped:
@@ -264,12 +270,12 @@ def run(context):
                 g = None
                 for i in range(body.faces.count):
                     if i == d:
-                        g = body.faces.item(i).geometry; break
+                        g = body.faces.item(i).geometry
+                        break
                 if g is not None:
                     ln, _ = _straight_len_and_vec(body.faces.item(d))
-                    L.append("     face[{}] axis=({:.3f},{:.3f},{:.3f}) len={:.3f}in".format(
-                        d, g.axis.x, g.axis.y, g.axis.z, ln/2.54))
+                    L.append(f"     face[{d}] axis=({g.axis.x:.3f},{g.axis.y:.3f},{g.axis.z:.3f}) len={ln/2.54:.3f}in")
 
         _emit("\n".join(L), "anvil_extract")
     except:
-        ui.messageBox("Failed:\n{}".format(traceback.format_exc()))
+        ui.messageBox(f"Failed:\n{traceback.format_exc()}")

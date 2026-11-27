@@ -98,7 +98,7 @@ def _summarize_body(body):
         rr = round(r, 4)
         radii[rr] = radii.get(rr, 0.0) + area
     od = max(radii, key=lambda k: radii[k])
-    lines.append("  OD = {:.4f}cm ({:.4f}in)".format(2 * od, 2 * od / 2.54))
+    lines.append(f"  OD = {2 * od:.4f}cm ({2 * od / 2.54:.4f}in)")
 
     od_cyls = [c for c in cyls if abs(c[0] - od) < OD_TOL]
     inner_cyls = [c for c in cyls if c[0] < od - OD_TOL]
@@ -125,32 +125,30 @@ def _summarize_body(body):
                 walls[w] = walls.get(w, 0) + 1
                 break
 
-    lines.append("  straight legs (coaxial OD groups) = {}".format(len(legs)))
-    lines.append("  bend (torus) faces = {}".format(tori))
+    lines.append(f"  straight legs (coaxial OD groups) = {len(legs)}")
+    lines.append(f"  bend (torus) faces = {tori}")
     if walls:
         wall_str = ", ".join(
-            "{:.4f}cm/{:.4f}in".format(w, w / 2.54) for w in sorted(walls)
+            f"{w:.4f}cm/{w / 2.54:.4f}in" for w in sorted(walls)
         )
-        lines.append("  distinct wall thicknesses = {}  [{}]".format(
-            len(walls), wall_str))
+        lines.append(f"  distinct wall thicknesses = {len(walls)}  [{wall_str}]")
     else:
         lines.append("  distinct wall thicknesses = 0 (solid bar / no bore)")
 
     # Verdict
     if len(walls) > 1:
-        lines.append("  => MIXED WALLS ({}) in one body: either two welded "
+        lines.append(f"  => MIXED WALLS ({len(walls)}) in one body: either two welded "
                      "tubes, OR one tube with a leftover join seam. If the OD "
                      "faces form a single connected path, treat as one tube."
-                     .format(len(walls)))
+                     )
     elif len(legs) <= 1 and tori == 0:
         lines.append("  => one straight tube.")
     elif tori > 0:
-        lines.append("  => looks like one bent tube ({} legs, {} bend faces) "
-                     "-- but confirm legs form a single chain.".format(
-                         len(legs), tori))
+        lines.append(f"  => looks like one bent tube ({len(legs)} legs, {tori} bend faces) "
+                     "-- but confirm legs form a single chain.")
     else:
-        lines.append("  => {} disconnected straight legs, no bends: possibly "
-                     "multiple straight tubes in one body.".format(len(legs)))
+        lines.append(f"  => {len(legs)} disconnected straight legs, no bends: possibly "
+                     "multiple straight tubes in one body.")
     return lines
 
 
@@ -168,16 +166,16 @@ def _walk_occ(occ, depth, lines):
     """Recursively summarise an occurrence's visible bodies + sub-occurrences."""
     pad = "  " * depth
     if not occ.isVisible:
-        lines.append("{}Occurrence '{}'  (HIDDEN — skipped)".format(pad, occ.name))
+        lines.append(f"{pad}Occurrence '{occ.name}'  (HIDDEN — skipped)")
         return
     # Proxy bodies in this occurrence's context
     ovis, ohid = _split_bodies(occ.bRepBodies)
     children = occ.childOccurrences
     nchild = children.count if children else 0
-    lines.append("{}Occurrence '{}'  ({} visible bodies, {} hidden, {} sub-occ)"
-                 .format(pad, occ.name, len(ovis), len(ohid), nchild))
+    lines.append(f"{pad}Occurrence '{occ.name}'  ({len(ovis)} visible bodies, {len(ohid)} hidden, {nchild} sub-occ)"
+                 )
     for b in ovis:
-        lines.append("{}  Body '{}' (faces={})".format(pad, b.name, b.faces.count))
+        lines.append(f"{pad}  Body '{b.name}' (faces={b.faces.count})")
         for ln in _summarize_body(b):
             lines.append(pad + "  " + ln)
     if children:
@@ -195,27 +193,27 @@ def run(context):
             return
         root = design.rootComponent
 
-        lines = ["Active design: {}".format(root.name)]
+        lines = [f"Active design: {root.name}"]
 
         # Root-component bodies — VISIBLE only (hidden = stale/reference)
         vis, hid = _split_bodies(root.bRepBodies)
-        lines.append("\n=== ROOT COMPONENT — VISIBLE BODIES ({}) ===".format(len(vis)))
+        lines.append(f"\n=== ROOT COMPONENT — VISIBLE BODIES ({len(vis)}) ===")
         for b in vis:
-            lines.append("\nBody '{}'  (faces={})".format(b.name, b.faces.count))
+            lines.append(f"\nBody '{b.name}'  (faces={b.faces.count})")
             lines.extend(_summarize_body(b))
 
         if hid:
-            lines.append("\n=== SKIPPED {} HIDDEN ROOT BODIES ===".format(len(hid)))
+            lines.append(f"\n=== SKIPPED {len(hid)} HIDDEN ROOT BODIES ===")
             for b in hid:
-                lines.append("  (hidden) '{}'  faces={}".format(b.name, b.faces.count))
+                lines.append(f"  (hidden) '{b.name}'  faces={b.faces.count}")
 
         # Full occurrence tree (recursive, visible-only)
         occ_count = root.occurrences.count
         if occ_count:
-            lines.append("\n=== OCCURRENCE TREE ({} top-level) ===".format(occ_count))
+            lines.append(f"\n=== OCCURRENCE TREE ({occ_count} top-level) ===")
             for i in range(occ_count):
                 _walk_occ(root.occurrences.item(i), 0, lines)
 
         _emit("\n".join(lines), "anvil_probe_all")
     except:
-        ui.messageBox("Failed:\n{}".format(traceback.format_exc()))
+        ui.messageBox(f"Failed:\n{traceback.format_exc()}")

@@ -95,12 +95,12 @@ def run(context):
         if body is None:
             ui.messageBox(
                 "Could not resolve a BRepBody from the selection "
-                "(type={}).".format(type(sel.item(0).entity).__name__)
+                f"(type={type(sel.item(0).entity).__name__})."
             )
             return
 
         lines = []
-        lines.append("body={}  faces={}".format(body.name, body.faces.count))
+        lines.append(f"body={body.name}  faces={body.faces.count}")
 
         radii = {}        # rounded radius -> total area
         cyl_axes = []     # distinct cylinder axis directions
@@ -119,29 +119,27 @@ def run(context):
                 if not _axis_seen(cyl_axes, ax):
                     cyl_axes.append((ax.x, ax.y, ax.z))
                 lines.append(
-                    "  [{}] CYL  r={:.4f}cm ({:.4f}in)  area={:.3f}  "
-                    "axis=({:.3f},{:.3f},{:.3f})  origin=({:.3f},{:.3f},{:.3f})"
-                    .format(i, g.radius, g.radius / 2.54, f.area,
-                            ax.x, ax.y, ax.z, g.origin.x, g.origin.y, g.origin.z)
+                    f"  [{i}] CYL  r={g.radius:.4f}cm ({g.radius / 2.54:.4f}in)  area={f.area:.3f}  "
+                    f"axis=({ax.x:.3f},{ax.y:.3f},{ax.z:.3f})  origin=({g.origin.x:.3f},{g.origin.y:.3f},{g.origin.z:.3f})"
+
                 )
             elif st == 4:  # Torus (bend)
                 torus_count += 1
                 ax = g.axis
                 lines.append(
-                    "  [{}] TORUS  major(CLR)={:.4f}cm ({:.4f}in)  "
-                    "minor(OD_r)={:.4f}cm  axis=({:.3f},{:.3f},{:.3f})"
-                    .format(i, g.majorRadius, g.majorRadius / 2.54,
-                            g.minorRadius, ax.x, ax.y, ax.z)
+                    f"  [{i}] TORUS  major(CLR)={g.majorRadius:.4f}cm ({g.majorRadius / 2.54:.4f}in)  "
+                    f"minor(OD_r)={g.minorRadius:.4f}cm  axis=({ax.x:.3f},{ax.y:.3f},{ax.z:.3f})"
+
                 )
             elif st == 0:  # Plane
                 n = g.normal
                 lines.append(
-                    "  [{}] PLANE  area={:.3f}  normal=({:.3f},{:.3f},{:.3f})"
-                    .format(i, f.area, n.x, n.y, n.z)
+                    f"  [{i}] PLANE  area={f.area:.3f}  normal=({n.x:.3f},{n.y:.3f},{n.z:.3f})"
+
                 )
             else:
                 lines.append(
-                    "  [{}] {}  area={:.3f}".format(i, SURF.get(st, st), f.area)
+                    f"  [{i}] {SURF.get(st, st)}  area={f.area:.3f}"
                 )
 
         # --- OD / ID summary ---
@@ -150,16 +148,16 @@ def run(context):
         if radii:
             od = max(radii, key=lambda k: radii[k])
             lines.append(
-                "OD radius (area-dominant) = {:.4f}cm  ->  OD = {:.4f}cm "
-                "({:.4f}in)".format(od, 2 * od, 2 * od / 2.54)
+                f"OD radius (area-dominant) = {od:.4f}cm  ->  OD = {2 * od:.4f}cm "
+                f"({2 * od / 2.54:.4f}in)"
             )
             inner = {r: a for r, a in radii.items() if abs(r - od) > OD_TOL}
             if inner:
                 idr = max(inner, key=lambda k: inner[k])
                 wall = od - idr
                 lines.append(
-                    "ID radius (2nd largest)   = {:.4f}cm  ->  wall = {:.4f}cm "
-                    "({:.4f}in)".format(idr, wall, wall / 2.54)
+                    f"ID radius (2nd largest)   = {idr:.4f}cm  ->  wall = {wall:.4f}cm "
+                    f"({wall / 2.54:.4f}in)"
                 )
             else:
                 lines.append("ID radius: none found (solid bar, or no inner bore)")
@@ -168,8 +166,8 @@ def run(context):
 
         # --- Verdict hints ---
         lines.append("\n--- VERDICT HINTS ---")
-        lines.append("distinct cylinder-axis directions = {}".format(len(cyl_axes)))
-        lines.append("torus (bend) faces = {}".format(torus_count))
+        lines.append(f"distinct cylinder-axis directions = {len(cyl_axes)}")
+        lines.append(f"torus (bend) faces = {torus_count}")
         if len(cyl_axes) <= 1 and torus_count == 0:
             lines.append("=> looks like ONE straight tube in this body.")
         elif torus_count > 0 and len(cyl_axes) >= 2:
@@ -186,23 +184,23 @@ def run(context):
                 g = f.geometry
                 if g.surfaceType != 1 or abs(g.radius - od) > OD_TOL:
                     continue
-                lines.append("CYL[{}] r={:.4f}".format(i, g.radius))
+                lines.append(f"CYL[{i}] r={g.radius:.4f}")
                 for j in range(f.edges.count):
                     e = f.edges.item(j)
                     ct = e.geometry.curveType
                     if ct == 2:  # Circle
                         c = e.geometry.center
                         lines.append(
-                            "   circle center=({:.4f},{:.4f},{:.4f})  r={:.4f}"
-                            .format(c.x, c.y, c.z, e.geometry.radius)
+                            f"   circle center=({c.x:.4f},{c.y:.4f},{c.z:.4f})  r={e.geometry.radius:.4f}"
+
                         )
                     else:
                         lines.append(
-                            "   non-circle edge: {} (coped/trimmed end?)"
-                            .format(CURVE.get(ct, ct))
+                            f"   non-circle edge: {CURVE.get(ct, ct)} (coped/trimmed end?)"
+
                         )
 
         _emit("\n".join(lines), "anvil_probe")
 
     except:
-        ui.messageBox("Failed:\n{}".format(traceback.format_exc()))
+        ui.messageBox(f"Failed:\n{traceback.format_exc()}")
