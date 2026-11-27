@@ -263,8 +263,8 @@ def _find_connected_path(t_lines, t_arcs, tol=0.05):
     """
     # Build list of all entities with their endpoints
     entities = []
-    for i, l in enumerate(t_lines):
-        entities.append(('line', i, l['start'], l['end']))
+    for i, ln in enumerate(t_lines):
+        entities.append(('line', i, ln['start'], ln['end']))
     for i, a in enumerate(t_arcs):
         entities.append(('arc', i, a['start'], a['end']))
 
@@ -586,7 +586,7 @@ def run(context):
             )
 
         # ── Score each sketch ──
-        lines.append(f"\n=== SKETCH MATCHING (V2) ===")
+        lines.append("\n=== SKETCH MATCHING (V2) ===")
         scores = []
 
         for i in range(comp.sketches.count):
@@ -626,11 +626,11 @@ def run(context):
             pct = (margin / max(1, scores[0][0])) * 100
             lines.append(f"\n  Margin over 2nd place: +{margin} points ({pct:.0f}%)")
             if pct > 50:
-                lines.append(f"  Confidence: HIGH")
+                lines.append("  Confidence: HIGH")
             elif pct > 25:
-                lines.append(f"  Confidence: MEDIUM")
+                lines.append("  Confidence: MEDIUM")
             else:
-                lines.append(f"  Confidence: LOW — consider verifying")
+                lines.append("  Confidence: LOW — consider verifying")
 
         if scores and scores[0][0] > 0:
             best_name = scores[0][1]
@@ -640,7 +640,7 @@ def run(context):
                 sketch = comp.sketches.item(i)
                 if sketch.name == best_name:
                     transform = _get_sketch_plane_transform(sketch)
-                    lines.append(f"Path geometry (model space):")
+                    lines.append("Path geometry (model space):")
 
                     for j in range(sketch.sketchCurves.sketchLines.count):
                         line = sketch.sketchCurves.sketchLines.item(j)
@@ -681,7 +681,7 @@ def run(context):
                         )
                     break
         else:
-            lines.append(f"\n=== NO GOOD MATCH FOUND ===")
+            lines.append("\n=== NO GOOD MATCH FOUND ===")
 
         result = "\n".join(lines)
         print(result)

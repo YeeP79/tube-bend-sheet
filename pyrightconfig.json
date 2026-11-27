@@ -5,6 +5,7 @@
         "**/node_modules",
         "commands/",
         "lib/",
+        "scripts/",
         "tests/",
         "typings/"
     ],

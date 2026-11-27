@@ -116,7 +116,7 @@ def _try_get_pipe_path(pipe, lines, design):
     try:
         tl_obj = pipe.timelineObject
         if tl_obj is None:
-            lines.append(f"  No timeline object")
+            lines.append("  No timeline object")
             return False
 
         tl_index = tl_obj.index
@@ -157,7 +157,7 @@ def _try_get_pipe_path(pipe, lines, design):
         finally:
             # Always roll timeline back to end
             design.timeline.moveToEnd()
-            lines.append(f"  Timeline restored to end")
+            lines.append("  Timeline restored to end")
 
     except Exception as e3:
         lines.append(f"  Timeline rollback failed: {e3}")
@@ -187,7 +187,7 @@ def _try_get_sweep_path(sweep, lines, design):
     try:
         tl_obj = sweep.timelineObject
         if tl_obj is None:
-            lines.append(f"  No timeline object")
+            lines.append("  No timeline object")
             return False
 
         tl_index = tl_obj.index
@@ -209,7 +209,7 @@ def _try_get_sweep_path(sweep, lines, design):
             return False
         finally:
             design.timeline.moveToEnd()
-            lines.append(f"  Timeline restored to end")
+            lines.append("  Timeline restored to end")
 
     except Exception as e3:
         lines.append(f"  Timeline rollback failed: {e3}")
@@ -242,7 +242,7 @@ def run(context):
         lines.append(f"Component: {comp.name}")
 
         # ── Method 1: Check face.createdByFeature ──
-        lines.append(f"\n=== FEATURES FROM FACES ===")
+        lines.append("\n=== FEATURES FROM FACES ===")
         features_seen = set()
         for i in range(body.faces.count):
             face = body.faces.item(i)
@@ -257,7 +257,7 @@ def run(context):
                 pass
 
         # ── Method 2: Pipe features with timeline rollback ──
-        lines.append(f"\n=== PIPE FEATURES (with timeline rollback) ===")
+        lines.append("\n=== PIPE FEATURES (with timeline rollback) ===")
         found_path = False
         try:
             pipe_features = comp.features.pipeFeatures
@@ -274,7 +274,7 @@ def run(context):
             lines.append(f"Error accessing pipe features: {e}")
 
         # ── Method 3: Sweep features with timeline rollback ──
-        lines.append(f"\n=== SWEEP FEATURES (with timeline rollback) ===")
+        lines.append("\n=== SWEEP FEATURES (with timeline rollback) ===")
         try:
             sweep_features = comp.features.sweepFeatures
             if sweep_features and sweep_features.count > 0:
@@ -325,7 +325,7 @@ def run(context):
                         lines.append(f"      {_describe_sketch_entity(arc)}")
 
         if not found_path:
-            lines.append(f"\n=== NOTE ===")
+            lines.append("\n=== NOTE ===")
             lines.append("No Sweep/Pipe path could be read on this component.")
             lines.append("Try selecting a body in a component where the")
             lines.append("Pipe/Sweep has not been modified by Combine features.")

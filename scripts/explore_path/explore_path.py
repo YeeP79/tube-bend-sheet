@@ -134,7 +134,6 @@ def _get_torus_bend_angle(face):
     torus = face.geometry
     center = torus.origin
     axis = torus.axis
-    major_r = torus.majorRadius
 
     # Find the two circular edges (these connect to cylinder faces)
     circle_centers = []
@@ -305,7 +304,7 @@ def run(context):
         id_r = _find_id_radius(body, od_r)
 
         od = 2 * od_r / 2.54
-        lines.append(f"\n=== TUBE DIMENSIONS ===")
+        lines.append("\n=== TUBE DIMENSIONS ===")
         lines.append(f"OD: {od:.4f} in ({2*od_r:.4f} cm)")
         if id_r:
             wall = (od_r - id_r) / 2.54
@@ -316,7 +315,7 @@ def run(context):
 
         # ── Classify faces ──
         cylinders, tori = _classify_od_faces(body, od_r)
-        lines.append(f"\n=== OD FACE CLASSIFICATION ===")
+        lines.append("\n=== OD FACE CLASSIFICATION ===")
         lines.append(f"Cylinder (straight) faces: {len(cylinders)}")
         lines.append(f"Torus (bend) faces: {len(tori)}")
 
@@ -342,7 +341,7 @@ def run(context):
         all_od_faces = cylinders + tori
         adjacency = _build_adjacency(all_od_faces)
 
-        lines.append(f"\n=== ADJACENCY ===")
+        lines.append("\n=== ADJACENCY ===")
         for idx in adjacency:
             neighbors = [str(n) for n, _ in adjacency[idx]]
             face_type = "Cyl" if any(i == idx for i, _ in cylinders) else "Tor"
@@ -414,7 +413,7 @@ def run(context):
                 path_summary.append(f"B{bend_number}: {angle_str}deg")
 
         # ── Summary ──
-        lines.append(f"\n=== SUMMARY ===")
+        lines.append("\n=== SUMMARY ===")
         lines.append(f"Path: {' -> '.join(path_summary)}")
         lines.append(f"Straights: {straight_number}")
         lines.append(f"Bends: {bend_number}")
@@ -425,7 +424,7 @@ def run(context):
 
         # ── CLR consistency ──
         clr_values = set()
-        for idx, face in tori:
+        for _idx, face in tori:
             clr_values.add(round(face.geometry.majorRadius, 3))
         if len(clr_values) == 1:
             clr_val = list(clr_values)[0]
@@ -435,7 +434,7 @@ def run(context):
             lines.append(f"CLR: MISMATCH — {', '.join(clr_strs)}")
 
         # ── Cope detection ──
-        lines.append(f"\n=== COPE END DETECTION ===")
+        lines.append("\n=== COPE END DETECTION ===")
         if ordered:
             first_idx, first_type, first_face = ordered[0]
             last_idx, last_type, last_face = ordered[-1]

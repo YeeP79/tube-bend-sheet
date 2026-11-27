@@ -244,7 +244,7 @@ def run(context):
         lines.append(f"  Faces: {body.faces.count}")
 
         # List all OD cylinder faces of incoming tube
-        lines.append(f"\n  All OD Cylinder Faces (before filtering):")
+        lines.append("\n  All OD Cylinder Faces (before filtering):")
         for i in range(body.faces.count):
             face = body.faces.item(i)
             if face.geometry.surfaceType != 1:
@@ -269,7 +269,7 @@ def run(context):
                 lines.append(f"      non-circle edges: {non_circ} (COPED)")
 
         # Filter to coaxial faces (remove cope artifacts)
-        lines.append(f"\n  Coaxial filtering:")
+        lines.append("\n  Coaxial filtering:")
         coaxial, dom_axis, tori = _get_coaxial_od_faces(body, od_r, lines)
 
         if dom_axis:
@@ -399,9 +399,9 @@ def run(context):
                     f"  SELECTED inclination: {nearest['incl']:.1f}deg, "
                     f"notcher: {90 - nearest['incl']:.1f}deg"
                 )
-                lines.append(f"  IS RECEIVER: YES")
+                lines.append("  IS RECEIVER: YES")
 
-                lines.append(f"  All OD cylinder faces:")
+                lines.append("  All OD cylinder faces:")
                 for fd in sorted(face_data, key=lambda f: f["dist"]):
                     marker = " <<< SELECTED" if fd["face_idx"] == nearest["face_idx"] else ""
                     lines.append(
@@ -415,7 +415,7 @@ def run(context):
                     )
 
             if receiver_count == 0:
-                lines.append(f"\n  No nearby bodies found.")
+                lines.append("\n  No nearby bodies found.")
 
         result = "\n".join(lines)
         app.log(result)

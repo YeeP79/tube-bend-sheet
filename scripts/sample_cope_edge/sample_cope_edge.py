@@ -89,7 +89,6 @@ def _collect_all_od_intersection_edges(body, tube_radius):
     """Collect ALL unique non-circle edges from ALL OD cylinder faces, with face info."""
     edges = []
     seen = set()
-    types_map = {0: "Plane", 1: "Cylinder", 2: "Cone", 3: "Sphere", 4: "Torus", 5: "NURBS"}
     for i in range(body.faces.count):
         face = body.faces.item(i)
         if face.geometry.surfaceType != 1:
@@ -165,7 +164,7 @@ def _find_cope_axis_group(axis_groups, body, tube_radius):
     """
     best = None
     best_edge_count = 0
-    for gi, (axis, face_ids, area) in enumerate(axis_groups):
+    for gi, (_axis, face_ids, area) in enumerate(axis_groups):
         n_edges = _count_intersection_edges(body, face_ids)
         if n_edges > 0 and n_edges >= best_edge_count:
             # Prefer groups with more intersection edges
@@ -236,14 +235,14 @@ def run(context):
 
         cope_axis = axis_groups[cope_gi][0]
         cope_face_ids = axis_groups[cope_gi][1]
-        lines.append(f"\n=== COPE END ===")
+        lines.append("\n=== COPE END ===")
         lines.append(f"Cope group: G{cope_gi}")
         lines.append(f"Cope axis: ({cope_axis.x:.4f}, {cope_axis.y:.4f}, {cope_axis.z:.4f})")
 
         # ── Identify receiving tubes ──
-        lines.append(f"\n=== RECEIVING TUBES ===")
+        lines.append("\n=== RECEIVING TUBES ===")
         receiving = []
-        for gi, (axis, face_ids, area) in enumerate(axis_groups):
+        for gi, (axis, face_ids, _area) in enumerate(axis_groups):
             if gi == cope_gi:
                 continue
             n_edges = _count_intersection_edges(body, face_ids)
@@ -263,17 +262,17 @@ def run(context):
         cope_origin = body.faces.item(cope_face_ids[0]).geometry.origin
 
         all_edges_info = _collect_all_od_intersection_edges(body, tube_radius)
-        lines.append(f"\n=== EDGE SAMPLING ===")
+        lines.append("\n=== EDGE SAMPLING ===")
         lines.append(f"Total unique intersection edges: {len(all_edges_info)}")
 
         ctypes = {0: "Line", 1: "Arc", 2: "Circle", 3: "Ellipse", 4: "EllArc", 5: "InfLine", 6: "NURBS"}
 
         # First pass: sample everything to find Z bounds
         all_raw = []  # (angle, z, r, group_index, edge_index)
-        for ei, (edge, face_axis, face_idx) in enumerate(all_edges_info):
+        for ei, (edge, _face_axis, face_idx) in enumerate(all_edges_info):
             # Determine which axis group this edge's face belongs to
             group_idx = -1
-            for gi, (axis, face_ids, _) in enumerate(axis_groups):
+            for gi, (_axis, face_ids, _) in enumerate(axis_groups):
                 if face_idx in face_ids:
                     group_idx = gi
                     break
@@ -302,13 +301,12 @@ def run(context):
         # deep inside the body (interior boolean intersections).
         z_all = [p[1] for p in all_raw]
         z_min_global = min(z_all)
-        z_max_global = max(z_all)
         # Allow cope depth up to 4x tube OD from the shallowest point
         z_window_max = z_min_global + 4 * (2 * tube_radius)
         z_filtered = [(a, z, r, g, e) for a, z, r, g, e in all_raw if z <= z_window_max]
         z_rejected = len(all_raw) - len(z_filtered)
 
-        lines.append(f"\n=== FILTERING ===")
+        lines.append("\n=== FILTERING ===")
         lines.append(f"Raw OD points: {len(all_raw)}")
         lines.append(f"Z window: {z_min_global:.2f} to {z_window_max:.2f} cm (4x OD from min)")
         lines.append(f"After Z filter: {len(z_filtered)} ({z_rejected} rejected as too deep)")
@@ -322,7 +320,7 @@ def run(context):
         bins_group = {}   # degree -> group that contributed min z
         bins_count = {}   # degree -> total point count
 
-        for angle, z, r, group, edge in z_filtered:
+        for angle, z, _r, group, _edge in z_filtered:
             deg = int(round(angle)) % 360
             bins_count[deg] = bins_count.get(deg, 0) + 1
             if deg not in bins_min_z or z < bins_min_z[deg]:
@@ -337,7 +335,7 @@ def run(context):
         z_profile_max = max(bins_min_z.values())
         depth_in = (z_profile_max - profile_z_min) / 2.54
 
-        lines.append(f"\n=== PROFILE STATS ===")
+        lines.append("\n=== PROFILE STATS ===")
         lines.append(f"Coverage: {len(covered)} / 360 degrees ({len(covered)/3.6:.0f}%)")
         lines.append(f"Gaps: {len(gaps)} degrees")
         if gaps:
@@ -346,9 +344,9 @@ def run(context):
 
         # ── Per-group contribution ──
         group_contrib = {}
-        for deg, g in bins_group.items():
+        for _deg, g in bins_group.items():
             group_contrib[g] = group_contrib.get(g, 0) + 1
-        lines.append(f"\nContributing groups:")
+        lines.append("\nContributing groups:")
         for g in sorted(group_contrib.keys()):
             pct = group_contrib[g] / len(covered) * 100
             lines.append(f"  G{g}: {group_contrib[g]} degrees ({pct:.0f}%)")
@@ -357,7 +355,7 @@ def run(context):
         max_depth_in = depth_in if depth_in > 0 else 1.0
         bar_scale = 40.0 / max_depth_in
 
-        lines.append(f"\n=== PROFILE (min depth per 5-deg, inches) ===")
+        lines.append("\n=== PROFILE (min depth per 5-deg, inches) ===")
         lines.append(f"{'Angle':>6}  {'Depth':>8}  {'Pts':>3}  {'Grp':>3}")
         lines.append("-" * 50)
 
@@ -382,7 +380,7 @@ def run(context):
                 lines.append(f"{deg5:>5}d   0.0000\"    0  fill")
 
         # ── Profile continuity check ──
-        lines.append(f"\n=== CONTINUITY CHECK ===")
+        lines.append("\n=== CONTINUITY CHECK ===")
         if not gaps:
             lines.append("Full 360-degree coverage — profile is complete")
         else:
@@ -411,7 +409,7 @@ def run(context):
                     lines.append(f"    depth at {(e+1)%360} deg (after gap): {d_after:.4f} in")
 
         # ── Feasibility verdict ──
-        lines.append(f"\n=== FEASIBILITY ===")
+        lines.append("\n=== FEASIBILITY ===")
         coverage_pct = len(covered) / 3.6
         if coverage_pct > 95:
             lines.append("EXCELLENT: Near-complete coverage from body edges")
