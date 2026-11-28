@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, TypeAlias
 from ..models.types import Point3D, ElementType
 from .geometry import points_are_close
 from .protocols import PathElementLike
+from .view_cube import ViewCube, axis_direction_names
 
 if TYPE_CHECKING:
     import adsk.fusion
@@ -101,10 +102,8 @@ def should_reverse_path_direction(
     """
     Determine if path should be reversed to ensure positive axis direction.
 
-    Paths should be normalized to go toward positive axis direction:
-    - X: Left to Right (+X)
-    - Y: Bottom to Top (+Y)
-    - Z: Back to Front (+Z)
+    Paths are normalized to run toward the positive model axis (+X, +Y, +Z),
+    whatever the ViewCube calls that direction.
 
     Args:
         start: Start point of path
@@ -118,32 +117,24 @@ def should_reverse_path_direction(
     return displacement < 0
 
 
-def determine_primary_axis(start: Point3D, end: Point3D) -> tuple[str, int, str, str]:
+def determine_primary_axis(
+    start: Point3D, end: Point3D, cube: ViewCube | None,
+) -> tuple[str, int, str, str]:
     """
     Determine the primary travel axis and direction.
 
     Args:
         start: Start point of path
         end: End point of path
+        cube: The design's ViewCube, which names the directions (Left/Right,
+            Top/Bottom, Front/Back); None names them by model axis ("+X").
 
     Returns:
         Tuple of (axis_name, axis_index, current_direction, opposite_direction)
-        Direction names use Fusion 360's coordinate system:
-        - X axis: Left (-X) / Right (+X)
-        - Y axis: Front (-Y) / Back (+Y)
-        - Z axis: Bottom (-Z) / Top (+Z)
     """
     displacement = (end[0] - start[0], end[1] - start[1], end[2] - start[2])
     abs_disp = (abs(displacement[0]), abs(displacement[1]), abs(displacement[2]))
     max_disp = max(abs_disp)
-
-    # Direction name mappings for Fusion 360's coordinate system
-    # When looking at Front view: -Z goes toward you, +Z goes away
-    direction_names: dict[str, tuple[str, str]] = {
-        'X': ('Left', 'Right'),    # -X is Left, +X is Right
-        'Y': ('Bottom', 'Top'),    # -Y is Bottom, +Y is Top
-        'Z': ('Front', 'Back'),    # -Z is Front, +Z is Back
-    }
 
     if abs_disp[0] == max_disp:
         axis, idx = 'X', 0
@@ -152,12 +143,7 @@ def determine_primary_axis(start: Point3D, end: Point3D) -> tuple[str, int, str,
     else:
         axis, idx = 'Z', 2
 
-    neg_name, pos_name = direction_names[axis]
+    neg_name, pos_name = axis_direction_names(idx, cube)
     if displacement[idx] > 0:
-        current = pos_name
-        opposite = neg_name
-    else:
-        current = neg_name
-        opposite = pos_name
-
-    return axis, idx, current, opposite
+        return axis, idx, pos_name, neg_name
+    return axis, idx, neg_name, pos_name

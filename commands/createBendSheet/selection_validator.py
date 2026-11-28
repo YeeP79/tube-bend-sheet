@@ -17,6 +17,7 @@ from ...models import UnitConfig
 from .selection_extractor import extract_geometry
 from .path_builder import build_path_from_geometry
 from .path_direction import normalize_path_direction
+from ..shared.view_cube_reader import design_of, read_view_cube
 
 
 @dataclass(slots=True)
@@ -146,10 +147,12 @@ class SelectionValidator:
             )
 
         # 4. Normalize path direction for consistent UI
+        design = design_of(geometry.first_entity)
         direction = normalize_path_direction(
             path_result.ordered_path,
             path_result.starts_with_arc,
             path_result.ends_with_arc,
+            read_view_cube(design) if design is not None else None,
         )
 
         return SelectionResult(

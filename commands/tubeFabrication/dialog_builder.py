@@ -14,6 +14,7 @@ from ...models import UnitConfig
 from ...storage import ProfileManager
 from ...core import format_length
 from ...core.cope_status import EndConnection, build_cope_status_lines
+from ...core.view_cube import end_side
 from ...core.tolerances import TUBE_OD_MATCH_CM
 from ..createBendSheet.die_filter import DieFilter
 
@@ -113,14 +114,18 @@ class TubeFabDialogBuilder:
 
     def _build_cope_status(self, analysis: "BodyAnalysisResult") -> None:
         """Show per-end connection status so the user knows which copes print."""
-        # Labels match the cope page headings built in build_cope_pages()
+        # The ViewCube side of each end, as on the cope page headings built in
+        # build_cope_pages() (the A/B letter follows the travel direction chosen below)
+        cube = analysis.view_cube
+        start_side = end_side(analysis.start_point, analysis.end_point, cube)
+        end_side_ = end_side(analysis.end_point, analysis.start_point, cube)
         ends = [
             EndConnection(
-                label=f"{analysis.opposite_direction} End",
+                label=f"{start_side or 'Start'} end",
                 receiver_names=[r[0].name for r in analysis.start_receiving],
             ),
             EndConnection(
-                label=f"{analysis.travel_direction} End",
+                label=f"{end_side_ or 'Other'} end",
                 receiver_names=[r[0].name for r in analysis.end_receiving],
             ),
         ]

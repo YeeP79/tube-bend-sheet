@@ -112,6 +112,8 @@ def _cope_end(page: CopePageData, precision: int, units: UnitConfig) -> JsonObje
     adjustment = page.length_adjustment
     return {
         'end': page.end_label,
+        'letter': page.end_letter,
+        'side': page.end_side,
         'path_end': page.path_end,
         'length_adjustment': (
             None if adjustment is None else display_length(adjustment, precision, units)

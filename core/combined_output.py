@@ -30,7 +30,7 @@ class CopePageData:
     """Data needed to render one cope template page.
 
     Attributes:
-        end_label: Page heading, e.g. "Start End" or "End — Front Node".
+        end_label: Page heading, e.g. "End A — Right end".
         cope_result: The CopeResult from calculate_cope().
         od1: Tube OD in display units (inches).
         tube_name: Name of the incoming tube.
@@ -40,6 +40,8 @@ class CopePageData:
             ends at the cope's long point (display units; negative = trim).
             None when it could not be determined.
         notes: Extra lines printed on the template (e.g. cut-length change).
+        end_letter: "A" (the bend sheet's START end) or "B"; "" if unknown.
+        end_side: The ViewCube side the end lies on ("Right", "+X"), or None.
     """
     end_label: str
     cope_result: CopeResult
@@ -51,6 +53,8 @@ class CopePageData:
     path_end: Literal["start", "end"] = "start"
     length_adjustment: float | None = None
     notes: list[str] = field(default_factory=list)
+    end_letter: str = ""
+    end_side: str | None = None
 
 
 def generate_combined_document(

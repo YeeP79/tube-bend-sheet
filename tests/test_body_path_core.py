@@ -12,6 +12,8 @@ from core.body_path import (
     _get_straight_vector,
     _scale_point,
 )
+from core.view_cube import ViewCube
+from helpers import Y_UP
 from models.body_path_data import BodyFaceSegment, BodyPathResult
 from models.units import UnitConfig
 
@@ -391,49 +393,62 @@ class TestDetectPathDirection:
 
     def test_positive_x(self) -> None:
         path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(100.0, 1.0, 0.0))
-        axis, current, opposite = detect_path_direction(path)
+        axis, current, opposite = detect_path_direction(path, Y_UP)
         assert axis == "X"
         assert current == "Right"
         assert opposite == "Left"
 
     def test_negative_x(self) -> None:
         path = _make_path([], start_point=(100.0, 0.0, 0.0), end_point=(0.0, 0.0, 0.0))
-        axis, current, opposite = detect_path_direction(path)
+        axis, current, opposite = detect_path_direction(path, Y_UP)
         assert axis == "X"
         assert current == "Left"
         assert opposite == "Right"
 
     def test_positive_y(self) -> None:
         path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(0.0, 100.0, 0.0))
-        axis, current, opposite = detect_path_direction(path)
+        axis, current, opposite = detect_path_direction(path, Y_UP)
         assert axis == "Y"
         assert current == "Top"
         assert opposite == "Bottom"
 
     def test_negative_z(self) -> None:
+        """Y up: the FRONT view looks from +Z, so -Z is Back."""
         path = _make_path([], start_point=(0.0, 0.0, 100.0), end_point=(0.0, 0.0, 0.0))
-        axis, current, opposite = detect_path_direction(path)
-        assert axis == "Z"
-        assert current == "Front"
-        assert opposite == "Back"
-
-    def test_positive_z(self) -> None:
-        path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(0.0, 0.0, 100.0))
-        axis, current, opposite = detect_path_direction(path)
+        axis, current, opposite = detect_path_direction(path, Y_UP)
         assert axis == "Z"
         assert current == "Back"
         assert opposite == "Front"
 
+    def test_positive_z(self) -> None:
+        path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(0.0, 0.0, 100.0))
+        axis, current, opposite = detect_path_direction(path, Y_UP)
+        assert axis == "Z"
+        assert current == "Front"
+        assert opposite == "Back"
+
+    def test_z_up_cube(self) -> None:
+        """Z up: +Z is Top and +Y is Back (the FRONT view looks from -Y)."""
+        z_up = ViewCube.from_views(top=(0.0, 0.0, 1.0), front=(0.0, -1.0, 0.0), right=(1.0, 0.0, 0.0))
+        path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(0.0, 0.0, 100.0))
+        assert detect_path_direction(path, z_up)[1:] == ("Top", "Bottom")
+        path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(0.0, 100.0, 0.0))
+        assert detect_path_direction(path, z_up)[1:] == ("Back", "Front")
+
+    def test_no_cube_uses_axis_names(self) -> None:
+        path = _make_path([], start_point=(100.0, 0.0, 0.0), end_point=(0.0, 0.0, 0.0))
+        assert detect_path_direction(path, None) == ("X", "-X", "+X")
+
     def test_diagonal_path_picks_dominant_axis(self) -> None:
         """When displacement has components in multiple axes, largest wins."""
         path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(5.0, 10.0, 3.0))
-        axis, _, _ = detect_path_direction(path)
+        axis, _, _ = detect_path_direction(path, Y_UP)
         assert axis == "Y"
 
     def test_zero_displacement(self) -> None:
         """When start == end, should still return valid axis (Z by default)."""
         path = _make_path([], start_point=(0.0, 0.0, 0.0), end_point=(0.0, 0.0, 0.0))
-        axis, current, opposite = detect_path_direction(path)
+        axis, current, opposite = detect_path_direction(path, Y_UP)
         # All zero → max picks first tie, which goes to Z
         assert axis in ("X", "Y", "Z")
 

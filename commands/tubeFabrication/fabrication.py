@@ -60,7 +60,9 @@ def generate_tube_fabrication(
     Returns:
         The sheet, the cope pages and the direction labels
     """
-    cope_pages = build_cope_pages(analysis, units, waste_side=waste_side)
+    cope_pages = build_cope_pages(
+        analysis, units, waste_side=waste_side, travel_reversed=params.travel_reversed,
+    )
     straights = analysis.straights
     if adjust_for_copes:
         straights = apply_end_length_adjustments(

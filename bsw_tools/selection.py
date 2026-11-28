@@ -145,7 +145,8 @@ def body_source(body: object, analysis: BodyAnalysisResult) -> JsonObject:
         analysis: Its analysis (display units)
 
     Returns:
-        Kind, token, name, OD, wall and the model's bend CLR (display units)
+        Kind, token, name, OD, wall and the model's bend CLR (display units), the design
+        ("Project / Design") and whether its ViewCube named the sides
     """
     return {
         'kind': 'body',
@@ -153,6 +154,8 @@ def body_source(body: object, analysis: BodyAnalysisResult) -> JsonObject:
         'tube_od': round(analysis.od, 4),
         'wall': None if analysis.wall_thickness is None else round(analysis.wall_thickness, 4),
         'clr': round(analysis.clr, 4),
+        'design': analysis.design_caption,
+        'sides_from': 'view_cube' if analysis.view_cube is not None else 'model_axes',
     }
 
 

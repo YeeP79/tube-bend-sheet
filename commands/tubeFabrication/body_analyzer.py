@@ -22,7 +22,9 @@ from ...core.cope_math import calculate_cope, _compute_inclination_angle
 from ...core.combined_output import CopePageData
 from ...core.geometry import normalize, dot_product, cross_product, magnitude
 from ...lib import fusionAddInUtils as futil
+from ...core.view_cube import ViewCube, end_label, end_letter, end_side, orientation_note
 from ..shared.body_path_extractor import extract_body_path, detect_receiving_tubes_assembly
+from ..shared.view_cube_reader import design_caption as read_design_caption, design_of, read_view_cube
 
 if TYPE_CHECKING:
     from ...models.bend_data import StraightSection, BendData
@@ -50,8 +52,9 @@ class BodyAnalysisResult:
         od: Tube outer diameter in display units.
         wall_thickness: Wall thickness in display units (None if unknown).
         primary_axis: Detected primary travel axis name (X/Y/Z).
-        travel_direction: Endpoint direction label (e.g. "Back").
-        opposite_direction: Opposite endpoint label (e.g. "Front").
+        travel_direction: ViewCube side the path runs toward (e.g. "Right"; "+X"
+            when the ViewCube could not be read).
+        opposite_direction: ViewCube side the path starts from (e.g. "Left").
         starts_with_bend: Whether the ordered path starts with a bend.
         ends_with_bend: Whether the ordered path ends with a bend.
         start_is_coped: Whether the start end has cope geometry.
@@ -63,6 +66,8 @@ class BodyAnalysisResult:
         body: The original BRepBody (for diagnostic edge sampling).
         start_receiving: Receiving tubes detected at start.
         end_receiving: Receiving tubes detected at end.
+        view_cube: The design's ViewCube (None: sides are named by model axis).
+        design_caption: "Project / Design" the sides refer to.
     """
     body_name: str
     body_path: BodyPathResult
@@ -89,6 +94,8 @@ class BodyAnalysisResult:
     end_receiving: list[ReceiverHit] = field(
         default_factory=list
     )
+    view_cube: ViewCube | None = None
+    design_caption: str = ""
 
 
 def analyze_body(
@@ -141,9 +148,12 @@ def analyze_body(
             f"end={len(end_receiving)}"
         )
 
+    body_design = design_of(body)
     return analysis_from_path(
         path, units, body.name, body,
         start_receiving=start_receiving, end_receiving=end_receiving,
+        view_cube=read_view_cube(body_design) if body_design is not None else None,
+        design_caption=read_design_caption(body_design) if body_design is not None else "",
     )
 
 
@@ -154,6 +164,8 @@ def analysis_from_path(
     body: adsk.fusion.BRepBody | None = None,
     start_receiving: list[ReceiverHit] | None = None,
     end_receiving: list[ReceiverHit] | None = None,
+    view_cube: ViewCube | None = None,
+    design_caption: str = "",
 ) -> BodyAnalysisResult:
     """Build the analysis from an extracted path (no Fusion calls).
 
@@ -164,12 +176,15 @@ def analysis_from_path(
         body: The body itself (kept for diagnostic edge sampling).
         start_receiving: Receiving tubes found at the path start.
         end_receiving: Receiving tubes found at the path end.
+        view_cube: The design's ViewCube, which names the ends' sides (None:
+            model axis names).
+        design_caption: "Project / Design" the sides refer to.
 
     Returns:
         The analysis, in display units.
     """
     straights, bends, clr = body_path_to_straights_and_bends(path, units)
-    primary_axis, travel_direction, opposite_direction = detect_path_direction(path)
+    primary_axis, travel_direction, opposite_direction = detect_path_direction(path, view_cube)
 
     # Tube dimensions in display units
     od_display = 2.0 * path.od_radius * units.cm_to_unit
@@ -204,6 +219,8 @@ def analysis_from_path(
         body=body,
         start_receiving=list(start_receiving or []),
         end_receiving=list(end_receiving or []),
+        view_cube=view_cube,
+        design_caption=design_caption,
     )
 
 
@@ -211,13 +228,19 @@ def build_cope_pages(
     analysis: BodyAnalysisResult,
     units: "UnitConfig",
     waste_side: Literal["top", "bottom"] = "top",
+    travel_reversed: bool = False,
 ) -> list[CopePageData]:
     """Build cope template pages for coped ends of the analysed tube.
+
+    Each end is End A (the bend sheet's START end) or End B, with the
+    ViewCube side it lies on, e.g. "End A — Right end".
 
     Args:
         analysis: Complete body analysis result.
         units: Unit configuration.
         waste_side: Template layout — "top" for flush, "bottom" for setback.
+        travel_reversed: The bend sheet runs from the path's end, so the
+            path end is End A.
 
     Returns:
         List of CopePageData, one per end with nearby receiving tubes,
@@ -228,20 +251,26 @@ def build_cope_pages(
     if not analysis.straights:
         return pages
 
-    ends: list[tuple[Literal["start", "end"], str, Point3D, list[ReceiverHit], bool]] = [
-        ("start", f"{analysis.opposite_direction} End", analysis.start_point,
+    ends: list[tuple[Literal["start", "end"], Point3D, Point3D, list[ReceiverHit], bool]] = [
+        ("start", analysis.start_point, analysis.end_point,
          analysis.start_receiving, analysis.starts_with_bend),
-        ("end", f"{analysis.travel_direction} End", analysis.end_point,
+        ("end", analysis.end_point, analysis.start_point,
          analysis.end_receiving, analysis.ends_with_bend),
     ]
-    for path_end, end_label, end_point, receivers, at_bend in ends:
+    note = orientation_note(analysis.view_cube, analysis.design_caption)
+    for path_end, end_point, other_end, receivers, at_bend in ends:
         if not receivers:
             continue
+        letter = end_letter(path_end, travel_reversed)
+        side = end_side(end_point, other_end, analysis.view_cube)
         page = _build_end_page(
-            analysis, units, waste_side, path_end, end_label,
+            analysis, units, waste_side, path_end, end_label(letter, side),
             end_point, receivers, at_bend,
         )
         if page is not None:
+            page.end_letter = letter
+            page.end_side = side
+            page.notes.append(note)
             pages.append(page)
 
     return pages

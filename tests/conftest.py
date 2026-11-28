@@ -36,6 +36,7 @@ import TubeFabrication.core.combined_output as _core_combined_output
 import TubeFabrication.core.body_profile as _core_body_profile
 import TubeFabrication.core.body_path as _core_body_path
 import TubeFabrication.core.sketch_matching as _core_sketch_matching
+import TubeFabrication.core.view_cube as _core_view_cube
 import TubeFabrication.models as models
 import TubeFabrication.models.cope_data as _models_cope_data
 import TubeFabrication.models.cope_input as _models_cope_input
@@ -70,6 +71,7 @@ sys.modules['core.combined_output'] = _core_combined_output
 sys.modules['core.body_profile'] = _core_body_profile
 sys.modules['core.body_path'] = _core_body_path
 sys.modules['core.sketch_matching'] = _core_sketch_matching
+sys.modules['core.view_cube'] = _core_view_cube
 
 sys.modules['models.bender'] = models.bender
 sys.modules['models.bend_data'] = models.bend_data

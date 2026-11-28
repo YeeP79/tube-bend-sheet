@@ -40,6 +40,8 @@ from TubeFabrication.commands.createBendSheet.selection_validator import (
 from TubeFabrication.commands.shared.body_selection import body_from_entity
 from TubeFabrication.commands.tubeFabrication.body_analyzer import analysis_from_path
 from TubeFabrication.core.cope_template import cope_depth, printed_profile
+from TubeFabrication.core.view_cube import ViewCube
+from TubeFabrication.tests.helpers import Y_UP
 from TubeFabrication.models.body_path_data import BodyFaceSegment, BodyPathResult
 from TubeFabrication.models.cope_data import ReceivingTube
 from TubeFabrication.models.units import UnitConfig
@@ -210,6 +212,8 @@ class World:
     paths: dict[str, BodyPathResult] = field(default_factory=dict)
     receivers: dict[str, tuple[list[Any], list[Any]]] = field(default_factory=dict)
     analyzed: list[tuple[str, str, bool]] = field(default_factory=list)
+    view_cube: ViewCube | None = None
+    design_caption: str = ''
     app: FakeApp = field(init=False)
 
     def __post_init__(self) -> None:
@@ -225,7 +229,10 @@ class World:
         if path is None:
             return None
         start, end = self.receivers.get(body.entityToken, ([], [])) if design else ([], [])
-        return analysis_from_path(path, units, body.name, None, start, end)
+        return analysis_from_path(
+            path, units, body.name, None, start, end,
+            view_cube=self.view_cube, design_caption=self.design_caption,
+        )
 
     def access(self) -> FusionAccess:
         return FusionAccess(app=lambda: self.app, analyze=self.analyze)  # type: ignore[arg-type, return-value]  # fakes
@@ -349,6 +356,7 @@ class TestBody:
         assert result['source'] == {
             'kind': 'body', 'token': 'tok-trap', 'type': 'adsk::fusion::BRepBody',
             'name': 'Trapezoid tube', 'tube_od': 1.75, 'wall': 0.12, 'clr': 5.5,
+            'design': '', 'sides_from': 'model_axes',
         }
         assert result['cope_ends'] == []
         assert result['warnings'] == []
@@ -519,8 +527,50 @@ class TestCope:
         result: Any = make_cope_selection_tool(world.access()).handler(
             {'svg_file': 'brace.svg', 'waste_side': 'bottom'}, ctx
         )
-        assert result['svg_files'] == [str(ctx.files_dir / 'brace-end.svg')]
+        assert result['svg_files'] == [str(ctx.files_dir / 'brace-B.svg')]
         assert '<svg' in Path(result['svg_files'][0]).read_text(encoding='utf-8')
+
+    def test_end_is_lettered_and_sided_by_model_axis_without_a_view_cube(self, ctx: StubContext):
+        result: Any = make_cope_selection_tool(tee_world().access()).handler({}, ctx)
+        (end,) = result['ends']
+        assert (end['letter'], end['side'], end['end']) == ('B', '+X', 'End B — +X end')
+        assert result['source']['sides_from'] == 'model_axes'
+        assert any('model axes' in note for note in end['notes'])
+
+    def test_end_side_comes_from_the_view_cube(self, ctx: StubContext):
+        world = tee_world()
+        world.view_cube = Y_UP
+        world.design_caption = 'Buggy / Brace test'
+        result: Any = make_cope_selection_tool(world.access()).handler({}, ctx)
+        (end,) = result['ends']
+        assert (end['letter'], end['side'], end['end']) == ('B', 'Right', 'End B — Right end')
+        assert result['source']['design'] == 'Buggy / Brace test'
+        assert result['source']['sides_from'] == 'view_cube'
+        assert end['notes'][-1] == (
+            "End A is the bend sheet's START end: write A on it before bending. "
+            'Sides are from the ViewCube of Buggy / Brace test.'
+        )
+
+    def test_reverse_makes_the_path_end_end_a(self, ctx: StubContext):
+        world = tee_world()
+        world.view_cube = Y_UP
+        result: Any = make_cope_selection_tool(world.access()).handler(
+            {'reverse': True, 'svg_file': 'brace.svg'}, ctx
+        )
+        (end,) = result['ends']
+        assert (end['letter'], end['side'], end['path_end']) == ('A', 'Right', 'end')
+        assert result['svg_files'] == [str(ctx.files_dir / 'brace-A.svg')]
+
+    def test_bend_sheet_and_cope_agree_on_the_letters(self, profiles: Path, ctx: StubContext):
+        for reverse in (False, True):
+            world = tee_world()
+            sheet: Any = make_bend_sheet_selection_tool(profiles, world.access()).handler(
+                {**V31_OPTIONS, 'reverse': reverse}, ctx
+            )
+            cope: Any = make_cope_selection_tool(world.access()).handler({'reverse': reverse}, ctx)
+            assert [e['letter'] for e in sheet['cope_ends']] == [
+                e['letter'] for e in cope['ends']
+            ] == ['A' if reverse else 'B']
 
     def test_no_receivers(self, ctx: StubContext):
         body = Body('Loose tube', 'tok-loose')

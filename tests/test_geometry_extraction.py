@@ -5,7 +5,7 @@ Run with: pytest tests/ -v
 """
 from __future__ import annotations
 
-from helpers import MockPathElement
+from helpers import Y_UP, MockPathElement
 from core.geometry_extraction import (
     determine_primary_axis,
     get_free_endpoint,
@@ -22,7 +22,7 @@ class TestDeterminePrimaryAxis:
         """X-axis positive direction detected (toward Right)."""
         start = (0.0, 0.0, 0.0)
         end = (10.0, 1.0, 0.5)
-        axis, idx, current, opposite = determine_primary_axis(start, end)
+        axis, idx, current, opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'X'
         assert idx == 0
         assert current == 'Right'
@@ -32,28 +32,28 @@ class TestDeterminePrimaryAxis:
         """Y-axis positive direction detected (toward Top)."""
         start = (0.0, 0.0, 0.0)
         end = (1.0, 10.0, 0.5)
-        axis, idx, current, opposite = determine_primary_axis(start, end)
+        axis, idx, current, opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'Y'
         assert idx == 1
         assert current == 'Top'
         assert opposite == 'Bottom'
 
     def test_primary_axis_z_positive(self) -> None:
-        """Z-axis positive direction detected (toward Back)."""
+        """Z-axis positive direction detected (toward Front: the FRONT view looks from +Z)."""
         start = (0.0, 0.0, 0.0)
         end = (1.0, 0.5, 10.0)
-        axis, idx, current, opposite = determine_primary_axis(start, end)
+        axis, idx, current, opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'Z'
         assert idx == 2
-        assert current == 'Back'
-        assert opposite == 'Front'
+        assert current == 'Front'
+        assert opposite == 'Back'
 
     # Happy path - negative directions
     def test_primary_axis_x_negative(self) -> None:
         """X-axis negative direction detected (toward Left)."""
         start = (10.0, 0.0, 0.0)
         end = (0.0, 1.0, 0.5)
-        axis, idx, current, opposite = determine_primary_axis(start, end)
+        axis, idx, current, opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'X'
         assert idx == 0
         assert current == 'Left'
@@ -63,28 +63,28 @@ class TestDeterminePrimaryAxis:
         """Y-axis negative direction detected (toward Bottom)."""
         start = (0.0, 10.0, 0.0)
         end = (1.0, 0.0, 0.5)
-        axis, idx, current, opposite = determine_primary_axis(start, end)
+        axis, idx, current, opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'Y'
         assert idx == 1
         assert current == 'Bottom'
         assert opposite == 'Top'
 
     def test_primary_axis_z_negative(self) -> None:
-        """Z-axis negative direction detected (toward Front)."""
+        """Z-axis negative direction detected (toward Back)."""
         start = (0.0, 0.0, 10.0)
         end = (1.0, 0.5, 0.0)
-        axis, idx, current, opposite = determine_primary_axis(start, end)
+        axis, idx, current, opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'Z'
         assert idx == 2
-        assert current == 'Front'
-        assert opposite == 'Back'
+        assert current == 'Back'
+        assert opposite == 'Front'
 
     # Defensive: Edge cases
     def test_zero_displacement_returns_x(self) -> None:
         """Zero displacement defaults to X axis."""
         start = (5.0, 5.0, 5.0)
         end = (5.0, 5.0, 5.0)  # Same point
-        axis, idx, current, _opposite = determine_primary_axis(start, end)
+        axis, idx, current, _opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'X'
         assert idx == 0
         # Direction is arbitrary for zero displacement
@@ -94,7 +94,7 @@ class TestDeterminePrimaryAxis:
         """When X and Y are equal, X takes priority."""
         start = (0.0, 0.0, 0.0)
         end = (10.0, 10.0, 0.0)
-        axis, idx, _current, _opposite = determine_primary_axis(start, end)
+        axis, idx, _current, _opposite = determine_primary_axis(start, end, Y_UP)
         # X is checked first, so X wins on tie
         assert axis == 'X'
         assert idx == 0
@@ -103,7 +103,7 @@ class TestDeterminePrimaryAxis:
         """When Y and Z are equal (and larger than X), Y takes priority."""
         start = (0.0, 0.0, 0.0)
         end = (0.0, 10.0, 10.0)
-        axis, idx, _current, _opposite = determine_primary_axis(start, end)
+        axis, idx, _current, _opposite = determine_primary_axis(start, end, Y_UP)
         # Y is checked before Z
         assert axis == 'Y'
         assert idx == 1
@@ -112,7 +112,7 @@ class TestDeterminePrimaryAxis:
         """When all displacements equal, X takes priority."""
         start = (0.0, 0.0, 0.0)
         end = (5.0, 5.0, 5.0)
-        axis, idx, _current, _opposite = determine_primary_axis(start, end)
+        axis, idx, _current, _opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'X'
         assert idx == 0
 
@@ -120,7 +120,7 @@ class TestDeterminePrimaryAxis:
         """Very small displacements are handled correctly."""
         start = (0.0, 0.0, 0.0)
         end = (0.0001, 0.00001, 0.000001)
-        axis, _idx, current, _opposite = determine_primary_axis(start, end)
+        axis, _idx, current, _opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'X'
         assert current == 'Right'
 
@@ -128,7 +128,7 @@ class TestDeterminePrimaryAxis:
         """Large displacements are handled correctly."""
         start = (0.0, 0.0, 0.0)
         end = (1000000.0, 500000.0, 100000.0)
-        axis, _idx, current, _opposite = determine_primary_axis(start, end)
+        axis, _idx, current, _opposite = determine_primary_axis(start, end, Y_UP)
         assert axis == 'X'
         assert current == 'Right'
 
@@ -363,7 +363,7 @@ class TestPathNormalizationIntegration:
 
         # Determine primary axis and directions
         axis, axis_idx, current_dir, opposite_dir = determine_primary_axis(
-            start_point, end_point
+            start_point, end_point, Y_UP
         )
 
         # Normalize path direction
@@ -400,72 +400,68 @@ class TestPathNormalizationIntegration:
         """Check if two points are within tolerance."""
         return all(abs(a - b) < tol for a, b in zip(p1, p2, strict=True))
 
-    # Test: Path along Z axis, initially going Front to Back
-    # In Fusion 360: -Z is Front, +Z is Back
-    def test_z_axis_front_to_back_normalized_to_back_to_front(self) -> None:
-        """Path going Front(-Z) to Back(+Z) is reversed to Back to Front."""
-        # Create path: Front straight -> arc -> Back straight
-        # In Fusion: Front is at -Z (low Z), Back is at +Z (high Z)
-        front_straight = MockPathElement(
+    # Test: Path along Z axis, initially going Back to Front
+    # Y-up ViewCube (FRONT view looks from +Z): -Z is Back, +Z is Front
+    def test_z_axis_back_to_front_normalized_to_front_to_back(self) -> None:
+        """Path going Back(-Z) to Front(+Z) is reversed to Front to Back."""
+        # Create path: Back straight -> arc -> Front straight
+        # Y up: Back is at -Z (low Z), Front is at +Z (high Z)
+        back_straight = MockPathElement(
             'line',
-            ((0.0, 0.0, -10.0), (0.0, 0.0, -5.0))  # At Front (low Z)
+            ((0.0, 0.0, -10.0), (0.0, 0.0, -5.0))  # At Back (low Z)
         )
         arc = MockPathElement(
             'arc',
             ((0.0, 0.0, -5.0), (0.0, 0.0, 5.0))  # Bend
         )
-        back_straight = MockPathElement(
-            'line',
-            ((0.0, 0.0, 5.0), (0.0, 0.0, 10.0))  # At Back (high Z)
-        )
-
-        ordered = [front_straight, arc, back_straight]
-        result, axis, current, opposite, label = self._simulate_normalization(ordered)
-
-        # After normalization, path should go Back to Front (from +Z to -Z)
-        # Normalization ensures path goes toward positive axis direction (+Z = Back)
-        # So path goes Front(-Z) to Back(+Z), which is already toward positive
-        # Wait, that's not right. Let me reconsider...
-        # Actually, normalization goes toward POSITIVE direction (+Z = Back)
-        # So the natural label is "Front to Back" (from -Z to +Z)
-        assert axis == 'Z'
-        assert current == 'Back'
-        assert opposite == 'Front'
-        assert label == 'Front to Back'
-
-        # Path was already going Front to Back, should stay unchanged
-        assert result[0] is front_straight
-        assert result[-1] is back_straight
-
-    # Test: Path along Z axis, going Back to Front (needs reversal)
-    def test_z_axis_back_to_front_stays_unchanged(self) -> None:
-        """Path going Back(+Z) to Front(-Z) is reversed to go toward +Z."""
-        back_straight = MockPathElement(
-            'line',
-            ((0.0, 0.0, 10.0), (0.0, 0.0, 5.0))  # At Back (high Z)
-        )
-        arc = MockPathElement(
-            'arc',
-            ((0.0, 0.0, 5.0), (0.0, 0.0, -5.0))  # Bend
-        )
         front_straight = MockPathElement(
             'line',
-            ((0.0, 0.0, -5.0), (0.0, 0.0, -10.0))  # At Front (low Z)
+            ((0.0, 0.0, 5.0), (0.0, 0.0, 10.0))  # At Front (high Z)
         )
 
         ordered = [back_straight, arc, front_straight]
         result, axis, current, opposite, label = self._simulate_normalization(ordered)
 
-        # Path was going Back(+Z) to Front(-Z), displacement is negative
-        # Should be reversed to go Front(-Z) to Back(+Z)
+        # Normalization goes toward the positive axis (+Z = Front), so the
+        # natural label is "Back to Front" (from -Z to +Z)
         assert axis == 'Z'
-        assert current == 'Back'
-        assert opposite == 'Front'
-        assert label == 'Front to Back'
+        assert current == 'Front'
+        assert opposite == 'Back'
+        assert label == 'Back to Front'
 
-        # First element should now be front_straight (after reversal)
-        assert result[0] is front_straight
-        assert result[-1] is back_straight
+        # Path was already going Back to Front, should stay unchanged
+        assert result[0] is back_straight
+        assert result[-1] is front_straight
+
+    # Test: Path along Z axis, going Front to Back (needs reversal)
+    def test_z_axis_front_to_back_stays_unchanged(self) -> None:
+        """Path going Front(+Z) to Back(-Z) is reversed to go toward +Z."""
+        front_straight = MockPathElement(
+            'line',
+            ((0.0, 0.0, 10.0), (0.0, 0.0, 5.0))  # At Front (high Z)
+        )
+        arc = MockPathElement(
+            'arc',
+            ((0.0, 0.0, 5.0), (0.0, 0.0, -5.0))  # Bend
+        )
+        back_straight = MockPathElement(
+            'line',
+            ((0.0, 0.0, -5.0), (0.0, 0.0, -10.0))  # At Back (low Z)
+        )
+
+        ordered = [front_straight, arc, back_straight]
+        result, axis, current, opposite, label = self._simulate_normalization(ordered)
+
+        # Path was going Front(+Z) to Back(-Z), displacement is negative
+        # Should be reversed to go Back(-Z) to Front(+Z)
+        assert axis == 'Z'
+        assert current == 'Front'
+        assert opposite == 'Back'
+        assert label == 'Back to Front'
+
+        # First element should now be back_straight (after reversal)
+        assert result[0] is back_straight
+        assert result[-1] is front_straight
 
     # Test: Path along X axis
     def test_x_axis_right_to_left_normalized_to_left_to_right(self) -> None:
@@ -495,77 +491,77 @@ class TestPathNormalizationIntegration:
 
     # Test: Verify first straight is at the origin direction
     def test_first_element_at_origin_direction(self) -> None:
-        """After normalization, first element is at the 'from' direction (Front)."""
-        # In Fusion 360: -Z is Front, +Z is Back
-        # Front straight at low Z (toward -Z)
-        front_straight = MockPathElement(
+        """After normalization, first element is at the 'from' direction (Back)."""
+        # Y-up ViewCube (FRONT view looks from +Z): -Z is Back, +Z is Front
+        # Back straight at low Z (toward -Z)
+        back_straight = MockPathElement(
             'line',
-            ((0.0, 0.0, -10.0), (0.0, 0.0, -5.0))  # At Front (low Z)
+            ((0.0, 0.0, -10.0), (0.0, 0.0, -5.0))  # At Back (low Z)
         )
         arc = MockPathElement(
             'arc',
             ((0.0, 0.0, -5.0), (0.0, 0.0, 5.0))
         )
-        # Back straight at high Z (toward +Z)
-        back_straight = MockPathElement(
+        # Front straight at high Z (toward +Z)
+        front_straight = MockPathElement(
             'line',
-            ((0.0, 0.0, 5.0), (0.0, 0.0, 13.0))  # At Back (high Z)
+            ((0.0, 0.0, 5.0), (0.0, 0.0, 13.0))  # At Front (high Z)
         )
 
-        # Start with wrong order (Back first, going toward -Z)
-        ordered = [back_straight, arc, front_straight]
+        # Start with wrong order (Front first, going toward -Z)
+        ordered = [front_straight, arc, back_straight]
         result, _axis, _current, _opposite, label = self._simulate_normalization(ordered)
 
-        # Normalization goes toward +Z (Back), so label is "Front to Back"
-        # First element should be at Front (low Z)
-        assert label == 'Front to Back'
-        assert result[0] is front_straight, (
-            "Straight 1 should be at Front when label is 'Front to Back'"
+        # Normalization goes toward +Z (Front), so label is "Back to Front"
+        # First element should be at Back (low Z)
+        assert label == 'Back to Front'
+        assert result[0] is back_straight, (
+            "Straight 1 should be at Back when label is 'Back to Front'"
         )
-        assert result[-1] is back_straight, (
-            "Last straight should be at Back when label is 'Front to Back'"
+        assert result[-1] is front_straight, (
+            "Last straight should be at Front when label is 'Back to Front'"
         )
 
     # Test: Verify semantics match user expectation
-    def test_front_to_back_means_first_element_at_front(self) -> None:
+    def test_back_to_front_means_first_element_at_back(self) -> None:
         """
-        When label shows 'Front to Back', the first element MUST be at the Front.
+        When label shows 'Back to Front', the first element MUST be at the Back.
 
-        In Fusion 360: -Z is Front, +Z is Back
-        Normalization goes toward positive direction (+Z = Back)
-        So the natural label is 'Front to Back' (from -Z to +Z)
+        Y-up ViewCube (FRONT view looks from +Z): -Z is Back, +Z is Front
+        Normalization goes toward positive direction (+Z = Front)
+        So the natural label is 'Back to Front' (from -Z to +Z)
         """
         # Create elements with distinct positions
-        # In Fusion: Front is at -Z, Back is at +Z
-        front_element = MockPathElement(
+        # Y up: Back is at -Z, Front is at +Z
+        back_element = MockPathElement(
             'line',
-            ((0.0, 0.0, -8.0), (0.0, 0.0, -3.0))  # At Front (negative Z)
+            ((0.0, 0.0, -8.0), (0.0, 0.0, -3.0))  # At Back (negative Z)
         )
         middle_arc = MockPathElement(
             'arc',
             ((0.0, 0.0, -3.0), (0.0, 0.0, 3.0))
         )
-        back_element = MockPathElement(
+        front_element = MockPathElement(
             'line',
-            ((0.0, 0.0, 3.0), (0.0, 0.0, 8.0))  # At Back (positive Z)
+            ((0.0, 0.0, 3.0), (0.0, 0.0, 8.0))  # At Front (positive Z)
         )
 
         # Test both initial orderings
         for initial_order in [
-            [front_element, middle_arc, back_element],
             [back_element, middle_arc, front_element],
+            [front_element, middle_arc, back_element],
         ]:
             result, _, _current, _opposite, label = self._simulate_normalization(
                 list(initial_order)  # Copy to avoid mutation
             )
 
             # Regardless of initial order, after normalization:
-            # Path goes toward +Z (Back), so label is "Front to Back"
-            assert label == 'Front to Back'
-            # First element's free endpoint should have lower Z (Front)
+            # Path goes toward +Z (Front), so label is "Back to Front"
+            assert label == 'Back to Front'
+            # First element's free endpoint should have lower Z (Back)
             first_free = self._get_free_endpoint(result[0], result)
             last_free = self._get_free_endpoint(result[-1], result)
             assert first_free[2] < last_free[2], (
-                f"First element (Z={first_free[2]}) should be at Front "
+                f"First element (Z={first_free[2]}) should be at Back "
                 f"(lower Z than last element Z={last_free[2]})"
             )

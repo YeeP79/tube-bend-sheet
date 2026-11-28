@@ -15,6 +15,7 @@ from ...core import (
     determine_primary_axis,
     should_reverse_path_direction,
 )
+from ...core.view_cube import ViewCube
 
 
 @dataclass(slots=True)
@@ -48,17 +49,19 @@ def normalize_path_direction(
     ordered_path: list[PathElement],
     starts_with_arc: bool,
     ends_with_arc: bool,
+    cube: ViewCube | None,
 ) -> DirectionResult:
     """Analyze and normalize path direction.
 
-    Ensures path goes toward positive axis direction (Right, Top, Front)
-    for consistent UI labels. This makes direction dropdown options
-    predictable regardless of how the user selected the geometry.
+    Ensures the path runs toward the positive model axis, so the direction
+    options are predictable whatever order the user selected the geometry in.
+    The labels come from the design's ViewCube (``cube``).
 
     Args:
         ordered_path: Ordered path elements from path builder
         starts_with_arc: Whether original path starts with arc
         ends_with_arc: Whether original path ends with arc
+        cube: The design's ViewCube, or None to name directions by model axis
 
     Returns:
         DirectionResult with normalized path and direction info
@@ -72,7 +75,7 @@ def normalize_path_direction(
 
     # Determine primary axis and directions
     axis, axis_idx, current_dir, opposite_dir = determine_primary_axis(
-        start_point, end_point
+        start_point, end_point, cube
     )
 
     # Check if we need to reverse for consistent direction

@@ -25,7 +25,9 @@ TEMPLATE_UNITS = 'in'
 DESCRIPTION = (
     "Cope templates for a tube body in the open Fusion design: pick the body by token from "
     "fusion_bodies, or use the active selection. Finds the receiving tubes at each end (they "
-    "must be visible) and returns, per coped end, what tubefab_cope_template returns (notcher "
+    "must be visible) and returns, per coped end, its letter (A = the bend sheet's START end, "
+    "with the same reverse), the side it lies on from the design's ViewCube (Right, Top Front; "
+    "+X when the ViewCube cannot be read), and what tubefab_cope_template returns (notcher "
     "angle and rotation per pass, method, depth from the long point, apex, warnings) plus the "
     "cut-length change that runs the tube to the long point. Optionally the printed depth "
     "profile and the 1:1 wrap templates (.svg). Read-only: never changes the design or the "
@@ -44,6 +46,12 @@ INPUT_SCHEMA: JsonObject = {
             'default': 'top',
             'description': 'top: template edge flush with the tube end; bottom: setback (reusable).',
         },
+        'reverse': {
+            'type': 'boolean',
+            'default': False,
+            'description': 'As tubefab_bend_sheet_from_selection: the path\'s other end is '
+            'START, so it is End A.',
+        },
         'include_profile': {
             'type': 'boolean',
             'default': False,
@@ -52,7 +60,7 @@ INPUT_SCHEMA: JsonObject = {
         },
         'svg_file': {
             'type': 'string',
-            'description': 'Write each end\'s 1:1 wrap template: NAME-start.svg and NAME-end.svg. '
+            'description': 'Write each end\'s 1:1 wrap template: NAME-A.svg and NAME-B.svg. '
             "A relative name goes in the bridge's files directory.",
         },
     },
@@ -67,6 +75,8 @@ def _end(
     adjustment = page.length_adjustment
     end: JsonObject = {
         'end': page.end_label,
+        'letter': page.end_letter,
+        'side': page.end_side,
         'path_end': page.path_end,
         **summarize(page.cope_result, units, precision),
         'length_adjustment': (
@@ -89,7 +99,7 @@ def _write_svgs(requested: str, pages: list[CopePageData], ctx: CallContext) -> 
     base = output_path(requested, ctx.files_dir, '.svg')
     written: list[str] = []
     for page in pages:
-        path = base.with_name(f'{base.stem}-{page.path_end}.svg')
+        path = base.with_name(f'{base.stem}-{page.end_letter or page.path_end}.svg')
         path.write_text(cope_page_svg(page), encoding='utf-8')
         ctx.log(f'cope template ({page.end_label}) written to {path}')
         written.append(str(path))
@@ -121,7 +131,10 @@ def make_cope_selection_tool(access: FusionAccess | None = None) -> Tool:
         inches = UnitConfig.from_unit_name(TEMPLATE_UNITS)
         analysis = require_analysis(fusion.analyze(picked.body, inches, picked.design), picked.body)
         waste_side = 'bottom' if args.get('waste_side') == 'bottom' else 'top'
-        pages = build_cope_pages(analysis, inches, waste_side=waste_side)
+        reverse = args.get('reverse') is True
+        pages = build_cope_pages(analysis, inches, waste_side=waste_side, travel_reversed=reverse)
+        if reverse:
+            pages = pages[::-1]
         from_inches = CM_PER_INCH * units.cm_to_unit
         source = body_source(picked.body, analysis)
         for key in ('tube_od', 'wall', 'clr'):

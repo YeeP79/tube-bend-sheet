@@ -24,6 +24,7 @@ from .geometry import (
     calculate_rotation,
 )
 from .tolerances import ZERO_MAGNITUDE
+from .view_cube import ViewCube, axis_direction_names
 
 
 def body_path_to_straights_and_bends(
@@ -85,18 +86,17 @@ def body_path_to_straights_and_bends(
 
 def detect_path_direction(
     path: BodyPathResult,
+    cube: ViewCube | None,
 ) -> tuple[str, str, str]:
     """Detect primary travel axis and direction labels from path endpoints.
 
     Args:
         path: Body path result with start/end points.
+        cube: The design's ViewCube, which names the directions (Left/Right,
+            Top/Bottom, Front/Back); None names them by model axis ("+X").
 
     Returns:
         Tuple of (primary_axis, travel_direction, opposite_direction).
-        Uses Fusion 360 coordinate system names:
-        - X axis: Left (-X) / Right (+X)
-        - Y axis: Bottom (-Y) / Top (+Y)
-        - Z axis: Front (-Z) / Back (+Z)
     """
     start = path.start_point
     end = path.end_point
@@ -109,12 +109,6 @@ def detect_path_direction(
     abs_disp = (abs(displacement[0]), abs(displacement[1]), abs(displacement[2]))
     max_disp = max(abs_disp)
 
-    direction_names: dict[str, tuple[str, str]] = {
-        "X": ("Left", "Right"),
-        "Y": ("Bottom", "Top"),
-        "Z": ("Front", "Back"),
-    }
-
     if abs_disp[0] == max_disp:
         axis, idx = "X", 0
     elif abs_disp[1] == max_disp:
@@ -122,15 +116,10 @@ def detect_path_direction(
     else:
         axis, idx = "Z", 2
 
-    neg_name, pos_name = direction_names[axis]
+    neg_name, pos_name = axis_direction_names(idx, cube)
     if displacement[idx] > 0:
-        current = pos_name
-        opposite = neg_name
-    else:
-        current = neg_name
-        opposite = pos_name
-
-    return axis, current, opposite
+        return axis, pos_name, neg_name
+    return axis, neg_name, pos_name
 
 
 # ---------------------------------------------------------------------------
