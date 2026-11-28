@@ -9,15 +9,22 @@ inches); results are in the caller's units.
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import TYPE_CHECKING
+
 from bsw_contract import CallContext, JsonObject, Tool
 
 from ..core.combined_output import CopePageData, cope_page_svg
 from ..core.cope_template import printed_profile
 from ..models.units import UnitConfig
 from .cope_tool import CM_PER_INCH, summarize
+from .notcher_report import NOTCHER_PROPERTIES, find_notcher, notcher_report
 from .output_files import output_path
 from .selection import SOURCE_SCHEMA_PROPERTIES, FusionAccess, body_source, pick, require_analysis
 from .units import RESULT_DECIMALS, UNITS_SCHEMA, display_length, precision_arg, unit_config
+
+if TYPE_CHECKING:
+    from ..commands.tubeFabrication.body_analyzer import BodyAnalysisResult
 
 TEMPLATE_UNITS = 'in'
 """The template is drawn 1:1 in inches, so the body is analysed in inches."""
@@ -58,6 +65,7 @@ INPUT_SCHEMA: JsonObject = {
             'description': 'Add each end\'s printed depth profile: 360 values, index = degrees '
             'from REF left to right on the wrapped template (reflected), depth from the long point.',
         },
+        **NOTCHER_PROPERTIES,
         'svg_file': {
             'type': 'string',
             'description': 'Write each end\'s 1:1 wrap template: NAME-A.svg and NAME-B.svg. '
@@ -106,11 +114,34 @@ def _write_svgs(requested: str, pages: list[CopePageData], ctx: CallContext) -> 
     return written
 
 
-def make_cope_selection_tool(access: FusionAccess | None = None) -> Tool:
+def _available_straight(analysis: BodyAnalysisResult, page: CopePageData) -> float | None:
+    """Straight tube from this end's long point to the first bend's tangent (inches).
+
+    None for a tube with no bends (the whole tube is straight); 0 when the end finishes in a bend.
+    """
+    if not analysis.bends:
+        return None
+    at_start = page.path_end == 'start'
+    if analysis.starts_with_bend if at_start else analysis.ends_with_bend:
+        return 0.0
+    straight = analysis.straights[0 if at_start else -1].length
+    return max(0.0, straight + (page.length_adjustment or 0.0))
+
+
+def _strip_name(requested: str, letter: str) -> str:
+    """NAME.svg -> NAME-A.svg for End A's strip."""
+    path = Path(requested)
+    return str(path.with_name(f'{path.stem}-{letter}{path.suffix}'))
+
+
+def make_cope_selection_tool(
+    access: FusionAccess | None = None, notchers_path: Path | None = None,
+) -> Tool:
     """Build the tool.
 
     Args:
         access: How to reach Fusion (the real application and analysis by default)
+        notchers_path: The notchers.json file, for the notcher option (None: not offered)
 
     Returns:
         The tool
@@ -143,10 +174,30 @@ def make_cope_selection_tool(access: FusionAccess | None = None) -> Tool:
                 source[key] = round(value * from_inches, RESULT_DECIMALS)
         include_profile = args.get('include_profile') is True
         requested = args.get('svg_file')
+        ends = [_end(page, units, precision, include_profile) for page in pages]
+        notcher_key = args.get('notcher')
+        strip = args.get('strip_svg_file')
+        if isinstance(notcher_key, str):
+            if notchers_path is None:
+                raise ValueError('no notcher profiles are available here')
+            notcher = find_notcher(notchers_path, notcher_key, ctx)
+            for page, end in zip(pages, ends, strict=True):
+                end['notcher'] = notcher_report(
+                    page.cope_result, notcher, units=units, precision=precision,
+                    tube_od_in=page.od1,
+                    receiver_ods_in={r.name: r.od for r in page.receiving},
+                    available_straight_in=_available_straight(analysis, page),
+                    title=f'{page.tube_name} - {page.end_label}',
+                    strip_file=None if not isinstance(strip, str)
+                    else _strip_name(strip, page.end_letter or page.path_end),
+                    ctx=ctx,
+                )
+        elif isinstance(strip, str):
+            raise ValueError('strip_svg_file needs a notcher')
         return {
             'units': units.unit_name,
             'source': source,
-            'ends': [_end(page, units, precision, include_profile) for page in pages],
+            'ends': ends,
             'notes': [] if pages else [
                 'No coped end: no receiving tube found at either end. Connecting tubes must be '
                 'visible and meet the tube end.'

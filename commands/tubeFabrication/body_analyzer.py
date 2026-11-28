@@ -363,6 +363,7 @@ def _build_end_page(
         path_end=path_end,
         length_adjustment=adjustment,
         notes=notes,
+        receiving=receiving,
     )
 
 

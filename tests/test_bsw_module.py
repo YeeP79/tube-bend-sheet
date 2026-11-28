@@ -49,7 +49,7 @@ class TestContract:
         manifest = check_module(bsw_module)
         assert manifest.module == 'tubefab'
         assert [tool.name for tool in manifest.tools] == [
-            'benders', 'bend_sheet', 'cope_template',
+            'benders', 'notchers', 'bend_sheet', 'cope_template',
             'bend_sheet_from_selection', 'cope_from_selection',
         ]
 

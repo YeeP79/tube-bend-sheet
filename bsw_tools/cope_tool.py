@@ -16,6 +16,7 @@ from ..core.cope_template import apex_from_ref, cope_depth, generate_cope_svg
 from ..models.cope_data import CopePass, CopeResult, ReceivingTube
 from ..models.types import Vector3D
 from ..models.units import UnitConfig
+from .notcher_report import NOTCHER_PROPERTIES, find_notcher, notcher_report
 from .output_files import output_path
 from .units import UNITS_SCHEMA, display_length, precision_arg, unit_config
 from .values import number
@@ -94,6 +95,14 @@ INPUT_SCHEMA: JsonObject = {
             'type': 'string',
             'description': "Write the 1:1 wrap template here (.svg). A relative name goes in the "
             "bridge's files directory.",
+        },
+        **NOTCHER_PROPERTIES,
+        'available_straight': {
+            'type': 'number',
+            'minimum': 0,
+            'description': "With notcher: straight tube from the cope's long point to the first "
+            "bend's tangent, checked against what the notcher's jaws need. Omit for a straight "
+            'tube or when unknown.',
         },
     },
     'required': ['tube_od', 'tube_direction', 'receivers'],
@@ -196,8 +205,11 @@ def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObje
     }
 
 
-def make_cope_tool() -> Tool:
+def make_cope_tool(notchers_path: Path | None = None) -> Tool:
     """Build the tool.
+
+    Args:
+        notchers_path: The notchers.json file, for the notcher option (None: not offered)
 
     Returns:
         The tool
@@ -212,10 +224,11 @@ def make_cope_tool() -> Tool:
         reference = None if reference_raw is None else vector(reference_raw, 'reference')
         point_raw = args.get('tube_point')
         tube_point = None if point_raw is None else _scaled(vector(point_raw, 'tube_point'), to_inches)
+        receivers = _receivers(args.get('receivers'), to_inches)
         result = calculate_cope(
             v1=vector(args.get('tube_direction'), 'tube_direction'),
             od1=od_in,
-            receiving_tubes=_receivers(args.get('receivers'), to_inches),
+            receiving_tubes=receivers,
             reference_vector=reference,
             unit_label=TEMPLATE_UNIT,
             tube_point=tube_point,
@@ -238,6 +251,27 @@ def make_cope_tool() -> Tool:
             path.write_text(svg, encoding='utf-8')
             ctx.log(f'cope template written to {path}')
             summary['svg_file'] = str(path)
+        notcher_key = args.get('notcher')
+        if isinstance(notcher_key, str):
+            if notchers_path is None:
+                raise ValueError('no notcher profiles are available here')
+            straight = args.get('available_straight')
+            strip = args.get('strip_svg_file')
+            summary['notcher'] = notcher_report(
+                result, find_notcher(notchers_path, notcher_key, ctx),
+                units=units, precision=precision, tube_od_in=od_in,
+                receiver_ods_in={r.name: r.od for r in receivers},
+                available_straight_in=None if straight is None
+                else number(straight, 'available_straight') * to_inches,
+                title=' - '.join(
+                    part for part in (str(args.get('tube_name', 'Tube')),
+                                      str(args.get('node_label', ''))) if part
+                ),
+                strip_file=strip if isinstance(strip, str) else None,
+                ctx=ctx,
+            )
+        elif isinstance(args.get('strip_svg_file'), str):
+            raise ValueError('strip_svg_file needs a notcher')
         return summary
 
     return Tool(

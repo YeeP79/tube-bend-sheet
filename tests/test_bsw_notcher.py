@@ -1,0 +1,169 @@
+"""Tests for the notcher parts of the bridge tools: tubefab_notchers and the cope tools' notcher option."""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from bsw_contract.testing import StubContext
+
+from TubeFabrication.bsw_tools.cope_selection_tool import (
+    _available_straight,
+    _strip_name,
+    make_cope_selection_tool,
+)
+from TubeFabrication.bsw_tools.cope_tool import make_cope_tool
+from TubeFabrication.bsw_tools.notchers_tool import make_notchers_tool
+from TubeFabrication.tests.test_bsw_selection import tee_world
+
+NOTCHERS = Path(__file__).resolve().parent.parent / 'resources' / 'notchers.json'
+
+
+def _ctx(tmp_path: Path) -> StubContext:
+    return StubContext(files_dir=tmp_path / 'files')
+
+
+def _cope_args(between_deg: float = 60.0, receiver_od: float = 1.75, **kw: object) -> dict[str, Any]:
+    """A 1.75 tube meeting a receiver along X at an angle between them, crossing."""
+    a = math.radians(between_deg)
+    args: dict[str, Any] = {
+        'tube_od': 1.75,
+        'tube_direction': [math.cos(a), 0.0, math.sin(a)],
+        'reference': [0.0, 1.0, 0.0],
+        'tube_point': [-3 * math.cos(a), 0.0, -3 * math.sin(a)],
+        'receivers': [{'od': receiver_od, 'axis': [1, 0, 0], 'origin': [0, 0, 0], 'name': 'Rail'}],
+        'tube_name': 'Brace',
+        'notcher': 'rogue fabrication versanotcher',
+    }
+    args.update(kw)
+    return args
+
+
+def _cope(tmp_path: Path, **kw: object) -> Any:
+    return make_cope_tool(NOTCHERS).handler(_cope_args(**kw), _ctx(tmp_path))  # type: ignore[arg-type]
+
+
+class TestNotchersTool:
+    def test_lists_the_versanotcher_in_inches(self, tmp_path: Path) -> None:
+        result: Any = make_notchers_tool(NOTCHERS).handler({}, _ctx(tmp_path))
+        (versa,) = result['notchers']
+        assert versa['name'] == 'Rogue Fabrication VersaNotcher'
+        assert (versa['pivot_to_far_jaw'], versa['pivot_to_near_jaw']) == (5.375, 2.375)
+        assert versa['left'] == {'travel': 125.0, 'min_cut_through': 32.5,
+                                 'measured_with': versa['left']['measured_with']}
+        assert versa['lateral_miss']['intercept'] == 1.489
+        assert [s['depth'] for s in versa['holesaws']] == [2.0, 3.0, 4.0]
+        assert result['skipped'] == []
+
+    def test_mm(self, tmp_path: Path) -> None:
+        result: Any = make_notchers_tool(NOTCHERS).handler({'units': 'mm'}, _ctx(tmp_path))
+        assert result['notchers'][0]['pivot_to_far_jaw'] == pytest.approx(136.525)
+
+
+class TestCopeTemplateNotcher:
+    def test_dial_60_is_cut_right(self, tmp_path: Path) -> None:
+        notcher = _cope(tmp_path)['notcher']
+        assert notcher['name'] == 'Rogue Fabrication VersaNotcher' and notcher['ok']
+        (p,) = notcher['passes']
+        assert p['recommended_setup'] == 4
+        assert p['saw'] == {'id': 'hs175x3', 'diameter': 1.75, 'depth': 3.0, 'depth_measured': False}
+        setup4 = next(s for s in p['setups'] if s['setup'] == 4)
+        assert (setup4['saw_side'], setup4['dial'], setup4['usable']) == ('right', 60.0, True)
+        assert setup4['straight_needed']['value'] > 5.0
+        assert p['card'][2] == '3. Swing the saw right and set the dial to 60.'
+        assert p['strip_svg_file'] is None and notcher['straight_length_checked']
+
+    def test_by_id_and_strip_file(self, tmp_path: Path) -> None:
+        result = _cope(tmp_path, notcher='c4e1a7d2', strip_svg_file='brace-strip.svg')
+        path = Path(result['notcher']['passes'][0]['strip_svg_file'])
+        assert path == tmp_path / 'files' / 'brace-strip.svg'
+        assert 'FACE SAW' in path.read_text(encoding='utf-8')
+
+    def test_mm_card(self, tmp_path: Path) -> None:
+        a = math.radians(60.0)
+        args = _cope_args()
+        args.update({'units': 'mm', 'tube_od': 44.45,
+                     'receivers': [{'od': 44.45, 'axis': [1, 0, 0], 'origin': [0, 0, 0], 'name': 'Rail'}],
+                     'tube_point': [-76.2 * math.cos(a), 0.0, -76.2 * math.sin(a)]})
+        p = make_cope_tool(NOTCHERS).handler(args, _ctx(tmp_path))['notcher']['passes'][0]  # type: ignore[index]
+        assert p['saw']['diameter'] == pytest.approx(44.45)
+        assert p['card'][0] == '1. Saw: 44.5mm holesaw, 76.2mm deep.'
+
+    def test_axle_needs_a_saw_he_does_not_own(self, tmp_path: Path) -> None:
+        notcher = _cope(tmp_path, receiver_od=3.5)['notcher']
+        (p,) = notcher['passes']
+        assert not notcher['ok'] and p['recommended_setup'] is None
+        assert 'no holesaw the size of the receiver (3.5)' in p['problems']
+        assert p['card'][-1] == 'Use the full wrap template.'
+
+    def test_short_straight(self, tmp_path: Path) -> None:
+        notcher = _cope(tmp_path, available_straight=3.0)['notcher']
+        assert not notcher['ok']
+        assert any('of straight tube behind the cut' in problem
+                   for s in notcher['passes'][0]['setups'] for problem in s['problems'])
+
+    def test_unknown_notcher(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="no notcher profile 'Baileigh'.*VersaNotcher"):
+            _cope(tmp_path, notcher='Baileigh')
+
+    def test_strip_without_notcher(self, tmp_path: Path) -> None:
+        args = _cope_args(strip_svg_file='x.svg')
+        del args['notcher']
+        with pytest.raises(ValueError, match='needs a notcher'):
+            make_cope_tool(NOTCHERS).handler(args, _ctx(tmp_path))
+
+    def test_no_profiles_here(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match='no notcher profiles'):
+            make_cope_tool().handler(_cope_args(), _ctx(tmp_path))
+
+    def test_without_notcher_nothing_changes(self, tmp_path: Path) -> None:
+        args = _cope_args()
+        del args['notcher']
+        assert 'notcher' not in make_cope_tool(NOTCHERS).handler(args, _ctx(tmp_path))
+
+
+class TestCopeFromSelectionNotcher:
+    def test_each_end_gets_a_report_and_a_strip(self, tmp_path: Path) -> None:
+        world = tee_world(receiver_od=1.75)
+        tool = make_cope_selection_tool(world.access(), NOTCHERS)
+        result: Any = tool.handler({'notcher': 'Rogue Fabrication VersaNotcher',
+                                    'strip_svg_file': 'brace.svg'}, _ctx(tmp_path))
+        (end,) = result['ends']
+        notcher = end['notcher']
+        assert notcher['name'] == 'Rogue Fabrication VersaNotcher'
+        (p,) = notcher['passes']
+        assert p['receiver'] == 'Rail' and p['saw']['id'] == 'hs175x2'  # square T: 1.75 of cut
+        assert p['strip_svg_file'] == str(tmp_path / 'files' / 'brace-B.svg')
+
+    def test_strip_without_notcher(self, tmp_path: Path) -> None:
+        tool = make_cope_selection_tool(tee_world(receiver_od=1.75).access(), NOTCHERS)
+        with pytest.raises(ValueError, match='needs a notcher'):
+            tool.handler({'strip_svg_file': 'x.svg'}, _ctx(tmp_path))
+
+
+class TestAvailableStraight:
+    def _page(self, end: str, adjustment: float | None = 0.0) -> Any:
+        return SimpleNamespace(path_end=end, length_adjustment=adjustment)
+
+    def _analysis(self, bends: int = 1, starts: bool = False, ends: bool = False) -> Any:
+        return SimpleNamespace(
+            bends=[object()] * bends, starts_with_bend=starts, ends_with_bend=ends,
+            straights=[SimpleNamespace(length=9.5), SimpleNamespace(length=4.0)],
+        )
+
+    def test_straight_tube_is_unlimited(self) -> None:
+        assert _available_straight(self._analysis(bends=0), self._page('start')) is None
+
+    def test_end_in_a_bend_has_none(self) -> None:
+        assert _available_straight(self._analysis(starts=True), self._page('start')) == 0.0
+        assert _available_straight(self._analysis(ends=True), self._page('end')) == 0.0
+
+    def test_terminal_straight_plus_long_point_change(self) -> None:
+        assert _available_straight(self._analysis(), self._page('start', 0.25)) == pytest.approx(9.75)
+        assert _available_straight(self._analysis(), self._page('end', None)) == pytest.approx(4.0)
+        assert _available_straight(self._analysis(), self._page('end', -5.0)) == 0.0
+
+    def test_strip_name(self) -> None:
+        assert _strip_name('out/brace.svg', 'A') == 'out/brace-A.svg'

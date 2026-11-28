@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from ..models.bend_data import BendSheetData
-from ..models.cope_data import CopeResult
+from ..models.cope_data import CopeResult, ReceivingTube
 from .cope_template import generate_cope_svg
 from .html_generator import generate_html_bend_sheet
 
@@ -41,6 +41,7 @@ class CopePageData:
             None when it could not be determined.
         notes: Extra lines printed on the template (e.g. cut-length change).
         end_letter: "A" (the bend sheet's START end) or "B"; "" if unknown.
+        receiving: The receiving tubes the cope was computed for (display units).
         end_side: The ViewCube side the end lies on ("Right", "+X"), or None.
     """
     end_label: str
@@ -55,6 +56,7 @@ class CopePageData:
     notes: list[str] = field(default_factory=list)
     end_letter: str = ""
     end_side: str | None = None
+    receiving: list[ReceivingTube] = field(default_factory=list)
 
 
 def generate_combined_document(
