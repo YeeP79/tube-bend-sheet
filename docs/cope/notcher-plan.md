@@ -40,15 +40,12 @@ What is missing:
 ## 1. The notcher profile
 
 A notcher is stored like a bender, in `resources/notchers.json`, with a `models/notcher.py`
-dataclass and `storage/` persistence (same pattern as `Bender` / `ProfileManager`). Named by type,
-not brand:
-
-| Type | First profile |
-|---|---|
-| `holesaw_adjustable` (holesaw, adjustable angle and offset) | Rogue Fabrication VersaNotcher |
-
-Other types (belt/drum, drill press fixture) get their own type later. Each type decides which
-checks apply; a belt notcher has no saw depth, for example.
+dataclass and `storage/` persistence (same pattern as `Bender` / `ProfileManager`). **Each profile is
+a specific notcher, named by brand and model** ("Rogue Fabrication VersaNotcher"), the way benders
+are ("JD2 Model 3"): notchers of the same kind differ in their dials, travel and geometry, so every
+profile carries its own measured numbers and dial convention (decided 2026-11-28). An internal
+`kind` field (`holesaw`, later `belt`, ...) only selects which checks apply; it is never what the
+user picks.
 
 VersaNotcher profile (from Rogue's specs and the user's tools; **D and d to be measured**):
 
