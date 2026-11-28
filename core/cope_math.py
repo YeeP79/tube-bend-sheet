@@ -186,9 +186,18 @@ def calculate_cope(
         z_owner, profile.peaks,
     )
     offsets = [magnitude(g.offset) for g in geometry]
-    names = {rt.name: offsets[i] for i, rt in enumerate(filtered_tubes)}
+    ref_dir = _reference_direction(v1_norm, reference_vector)
+    directions = [
+        _offset_direction(g.offset, v1_norm, ref_dir)
+        if offsets[i] > AXIS_OFFSET_REPORT_RATIO * od1 else None
+        for i, g in enumerate(geometry)
+    ]
+    by_name = {rt.name: i for i, rt in enumerate(filtered_tubes)}
     for p in passes:
-        p.axis_offset = round(names.get(p.receiver_name, 0.0), 4)
+        index = by_name.get(p.receiver_name)
+        if index is not None:
+            p.axis_offset = round(offsets[index], 4)
+            p.axis_offset_direction = directions[index]
 
     # Classify method — check ALL receivers' angles, not just those with passes
     method, method_desc = _classify_method(passes, lobes, filtered_inclinations)
@@ -314,6 +323,23 @@ def _compute_rotation_mark(
         angle = 360.0 - angle
 
     return angle % 360.0
+
+
+def _offset_direction(offset: Vector3D, v1: Vector3D, ref_dir: Vector3D) -> float:
+    """Which way the receiver's centerline lies from the tube's, around the tube.
+
+    Args:
+        offset: From the tube's centerline to the receiver's, square to both.
+        v1: Tube direction, out of the coped end.
+        ref_dir: REF, unit, in the cross-section.
+
+    Returns:
+        Degrees clockwise from REF looking at the tube end, [0, 360).
+    """
+    ccw = math.degrees(math.atan2(
+        dot_product(offset, cross_product(v1, ref_dir)), dot_product(offset, ref_dir),
+    ))
+    return _clockwise_from_end(ccw % 360.0)
 
 
 def _clockwise_from_end(azimuth: float) -> float:

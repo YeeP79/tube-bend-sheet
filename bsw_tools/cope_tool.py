@@ -173,6 +173,7 @@ def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObje
             'pass_through': item.is_pass_through,
             'dominant': item.dominant,
             'axis_offset': length(item.axis_offset),
+            'axis_offset_direction': item.axis_offset_direction,
         }
 
     return {

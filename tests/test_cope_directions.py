@@ -138,3 +138,59 @@ def test_both_path_ends_point_out_of_the_tube(end: str) -> None:
     ref = compute_end_reference(straights, bends, end)  # type: ignore[arg-type]
     outward: Vector3D = (-1.0, 0.0, 0.0) if end == "start" else (0.0, 1.0, 0.0)
     assert normalize(ref.tube_direction) == pytest.approx(outward)
+
+
+def _common_perpendicular(joint: Joint) -> Vec:
+    """From the tube's centerline to the receiver's, at their closest points."""
+    w0 = tuple(joint.end[i] - joint.origin[i] for i in range(3))
+    a, b, c = 1.0, dot_product(joint.v1, joint.axis), 1.0
+    d, e = dot_product(joint.v1, w0), dot_product(joint.axis, w0)  # type: ignore[arg-type]
+    denom = a * c - b * b
+    s, t = (b * e - c * d) / denom, (a * e - b * d) / denom
+    p = tuple(joint.end[i] + s * joint.v1[i] for i in range(3))
+    q = tuple(joint.origin[i] + t * joint.axis[i] for i in range(3))
+    return (q[0] - p[0], q[1] - p[1], q[2] - p[2])
+
+
+def _clockwise_angle(joint: Joint, v: Vec) -> float:
+    right = cross_product(joint.ref, joint.v1)
+    return math.degrees(math.atan2(dot_product(v, right), dot_product(v, joint.ref))) % 360
+
+
+@pytest.mark.parametrize("joint", JOINTS)
+def test_offset_direction_is_clockwise_looking_at_the_tube_end(joint: Joint) -> None:
+    """The saw's centerline sits on this side of the tube's: the notcher's above/below."""
+    (cope_pass,) = _cope(joint).passes
+    offset = _common_perpendicular(joint)
+    assert cope_pass.axis_offset == pytest.approx(math.sqrt(dot_product(offset, offset)), abs=1e-4)
+    assert cope_pass.axis_offset_direction == pytest.approx(_clockwise_angle(joint, offset), abs=0.051)
+
+
+@pytest.mark.parametrize("joint", JOINTS)
+def test_mirrored_joint_mirrors_rotation_and_offset(joint: Joint) -> None:
+    """Mirror the receiver through the plane of the tube axis and REF: every angle d becomes 360 - d."""
+    right = cross_product(joint.ref, joint.v1)
+
+    def mirror(v: Vec) -> Vec:
+        k = dot_product(v, right)
+        return (v[0] - 2 * k * right[0], v[1] - 2 * k * right[1], v[2] - 2 * k * right[2])
+
+    mirrored = Joint(joint.v1, joint.ref, joint.end, joint.r1, mirror(joint.axis), mirror(joint.origin), joint.radius)
+    (a,) = _cope(joint).passes
+    (b,) = _cope(mirrored).passes
+    assert b.rotation_mark == pytest.approx((360 - a.rotation_mark) % 360, abs=0.11)
+    assert a.axis_offset_direction is not None and b.axis_offset_direction is not None
+    assert b.axis_offset_direction == pytest.approx((360 - a.axis_offset_direction) % 360, abs=0.11)
+    assert b.axis_offset == pytest.approx(a.axis_offset, abs=1e-9)
+    assert printed_profile(_cope(mirrored)) == pytest.approx(
+        [printed_profile(_cope(joint))[(360 - d) % 360] for d in range(360)], abs=1e-9,
+    )
+
+
+def test_crossing_centerlines_have_no_offset_direction() -> None:
+    joint = JOINTS[0]
+    crossing = Joint(joint.v1, joint.ref, joint.end, joint.r1, joint.axis,
+                     tuple(1.2 * joint.v1[i] for i in range(3)), joint.radius)  # type: ignore[arg-type]
+    (cope_pass,) = _cope(crossing).passes
+    assert cope_pass.axis_offset == pytest.approx(0.0, abs=1e-9)
+    assert cope_pass.axis_offset_direction is None

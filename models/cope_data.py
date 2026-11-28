@@ -39,6 +39,9 @@ class CopePass:
     holesaw_warning: str | None = None
     receiver_name: str = ""
     axis_offset: float = 0.0  # Distance between the centerlines (0 = they cross)
+    # Which side of the tube the receiver's (the saw's) centerline is on: degrees
+    # clockwise from REF looking at the tube end. None when the centerlines cross.
+    axis_offset_direction: float | None = None
 
 
 @dataclass(slots=True)
