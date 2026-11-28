@@ -54,9 +54,10 @@ VersaNotcher profile (from Rogue's specs and the user's tools; **D and d to be m
 
 | Field | Value | Source |
 |---|---|---|
-| `angle_zero` | square (perpendicular) | user's earlier measurements |
-| `angle_max` | 65° until measured (the useful limit, not the 225° of travel) | current constant; confirm |
-| `angle_step` | 2.5° (marks), numbered every 5°; 0 = square, counting up on both sides, to about 100 on one side and about 125 on the other (which is which: open) | Rogue; user's photos |
+| `angle_zero` | **parallel**: the dial reads the angle between saw and tube (90 = square; v31 = 60) | user, 2026-11-28 (an earlier note said square: wrong) |
+| `angle_travel` | from parallel: about 125 swinging the saw left, about 100 right (seen from above, behind where the tube feeds in) | user |
+| `angle_max` | practical limit from square: 65° until the user says (25 on the dial) | current constant; confirm |
+| `angle_step` | 2.5° (marks), numbered every 5° | Rogue; user's photos |
 | `offset_max` | 1 7/16 | Rogue |
 | `offset_step` | 1/8 (big ticks every 1/2); the saw's bearing block slides, read against its line | Rogue; user's photos |
 | `tube_od_range` | 3/4 to 2 on a bend, to 2 3/8 straight | Rogue |
@@ -180,6 +181,14 @@ the first draft had 3 and 4 the other way round. Proved in tests/test_notcher_se
 Reasons to change setup: the next leg of a bent tube, the drill or the other (already coped) end
 hits the notcher on the planned side, or the cut was planned from the wrong side.
 
+**On the VersaNotcher's dial** (0 = saw parallel to the tube; a = the angle between saw and
+tube = 90 - notcher angle), the four setups sit at a and 180 - a, on the left or the right:
+setups 1 and 4 at a (one each side, any cut up to the side's travel), 2 and 3 at 180 - a (left
+reaches it only when a >= 55, right when a >= 80). So for an ordinary cut the usable pair is a on
+the left and a on the right, which are setups 1 and 4: both put the saw on the mark's side, so
+plunge cuts work either way. Which side is setup 1 is fixed by the mark: the card says which way
+the mark faces.
+
 Each setup is checked on its own (angle in range, plunge vs push-through). One is recommended,
 the others are listed with their numbers, and the caller can pick a side; the strip and card print
 for the side chosen (when a tube-turned setup, 3 or 4, is listed, the strip shows both NOTCHER marks, r and
@@ -204,7 +213,7 @@ VersaNotcher's scale reads past square on each side (open point).
 1. Saw: 1.75 dia x 3 deep.
 2. 0°: level the next leg (or: the first cope's mark).
 3. Rotate to the NOTCHER line; clamp with it facing the saw.
-4. Angle: 30° (on a mark).
+4. Dial: 60, saw left (30° from square; on a mark).
 5. Offset: 7/8 toward the arrow.
 6. Push through (or: plunge to X, then stop), then check against the template.
 
