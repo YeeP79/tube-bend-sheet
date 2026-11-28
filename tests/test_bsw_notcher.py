@@ -217,3 +217,44 @@ class TestCommandAttachesSheets:
         pages[0].receiving = []
         (notcher,), _ = read_notchers(NOTCHERS)
         assert attach_notcher_sheets(pages, analysis, notcher, inches, 16) == 0
+
+
+class TestMetricDesignCopes:
+    """The command analyzes in the design's units; copes must still be inches (1:1 template)."""
+
+    def _pages(self, unit: str):  # type: ignore[no-untyped-def]
+        from TubeFabrication.commands.tubeFabrication.body_analyzer import build_cope_pages
+        from TubeFabrication.models.units import UnitConfig
+
+        world = tee_world(receiver_od=1.75)
+        units = UnitConfig.from_unit_name(unit)
+        analysis = world.analyze(world.entities[0], units, object())
+        return analysis, build_cope_pages(analysis, units)
+
+    def test_mm_design_gives_the_inch_cope(self) -> None:
+        _, (inch,) = self._pages('in')
+        _, (mm,) = self._pages('mm')
+        assert mm.od1 == pytest.approx(inch.od1) == pytest.approx(1.75)
+        assert mm.cope_result.z_profile == pytest.approx(inch.cope_result.z_profile, abs=1e-9)
+        assert mm.cope_result.warnings == inch.cope_result.warnings
+        assert [r.od for r in mm.receiving] == pytest.approx([1.75])
+        assert mm.length_adjustment == pytest.approx(inch.length_adjustment * 25.4, abs=1e-6)
+
+    def test_mm_design_template_is_true_size(self) -> None:
+        import re
+
+        from TubeFabrication.core.combined_output import cope_page_svg
+
+        _, (page,) = self._pages('mm')
+        widths = [float(w) for w in re.findall(r'<rect[^>]*? width="([0-9.]+)"', cope_page_svg(page))]
+        assert widths[0] == pytest.approx(math.pi * 1.75)  # the wrap is the circumference in inches
+
+    def test_mm_design_notcher_sheet(self) -> None:
+        from TubeFabrication.commands.tubeFabrication.fabrication import attach_notcher_sheets
+        from TubeFabrication.models.units import UnitConfig
+        from TubeFabrication.storage.notchers import read_notchers
+
+        analysis, pages = self._pages('mm')
+        (notcher,), _ = read_notchers(NOTCHERS)
+        assert attach_notcher_sheets(pages, analysis, notcher, UnitConfig.from_unit_name('mm'), 1) == 1
+        assert '44.5mm holesaw' in pages[0].notcher_sheets[0]

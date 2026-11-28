@@ -16,6 +16,7 @@ import adsk.fusion
 from ...models.types import Point3D, Vector3D
 from ...models.body_path_data import BodyPathResult
 from ...models.cope_data import ReceivingTube
+from ...models.units import UnitConfig
 from ...core.body_path import body_path_to_straights_and_bends, detect_path_direction
 from ...core.cope_path import compute_end_reference
 from ...core.cope_math import calculate_cope, _compute_inclination_angle
@@ -29,7 +30,6 @@ from ..shared.view_cube_reader import design_caption as read_design_caption, des
 if TYPE_CHECKING:
     from ...models.bend_data import StraightSection, BendData
     from ...models.cope_data import CopeResult
-    from ...models.units import UnitConfig
 
 
 # (body, axis, od_radius_cm, axis_origin_cm) from detect_receiving_tubes_assembly
@@ -37,6 +37,8 @@ ReceiverHit = tuple[adsk.fusion.BRepBody, Vector3D, float, Point3D]
 
 # Cut-length changes smaller than this (~1/32") are not called out on the page
 _ADJUSTMENT_REPORT_THRESHOLD_CM: float = 0.08
+COPE_UNITS = "in"
+"""Copes are computed in inches: the wrap template is drawn 1:1 in inches."""
 
 
 @dataclass(slots=True)
@@ -288,44 +290,51 @@ def _build_end_page(
 ) -> CopePageData | None:
     """Compute one end's cope and the cut-length change it needs.
 
+    The cope is computed in inches whatever the design's units: its wrap template is drawn
+    1:1 in inches, and the holesaw thresholds are inches. The cut-length change is given in
+    the analysis's units, since it adjusts the analysis's straights.
+
     Returns None when the end reference or cope cannot be computed.
     """
     log_label = path_end.capitalize()
+    inches = UnitConfig.from_unit_name(COPE_UNITS)
+    to_inches = inches.cm_to_unit / units.cm_to_unit  # analysis units -> inches
     try:
         ref = compute_end_reference(analysis.straights, analysis.bends, path_end)
     except ValueError:
         return None
 
-    receiving = _build_receiving_list(receivers, units)
+    receiving = _build_receiving_list(receivers, inches)
     _log_cope_diagnostics(
-        log_label, ref.tube_direction, end_point, receivers, receiving, units,
+        log_label, ref.tube_direction, end_point, receivers, receiving, inches,
     )
     if not receiving:
         return None
 
-    to_unit = units.cm_to_unit
+    od_in = analysis.od * to_inches
+    to_in = inches.cm_to_unit
     try:
         result = calculate_cope(
             v1=ref.tube_direction,
-            od1=analysis.od,
+            od1=od_in,
             receiving_tubes=receiving,
             reference_vector=ref.extrados_direction,
-            unit_label=units.unit_symbol,
-            tube_point=(end_point[0] * to_unit, end_point[1] * to_unit, end_point[2] * to_unit),
+            unit_label=inches.unit_symbol,
+            tube_point=(end_point[0] * to_in, end_point[1] * to_in, end_point[2] * to_in),
         )
     except ValueError as e:
         futil.log(f"  {log_label} end: cope not computed — {e}")
         return None
 
     max_z = max(result.z_profile) if result.z_profile else 0.0
-    _log_cope_summary(log_label, analysis.od, receiving, result, max_z, units)
+    _log_cope_summary(log_label, od_in, receiving, result, max_z, inches)
     # Diagnostic only: logs body-edge vs formula comparison.
     # The formula drives the template (verified against an
     # exact ray-cast); body-edge sampling is not reliable enough.
     _run_profile_comparison(
         log_label, analysis.body, ref.tube_direction,
         end_point, ref.extrados_direction,
-        analysis.body_path.od_radius, result.z_profile, units,
+        analysis.body_path.od_radius, result.z_profile, inches,
     )
 
     adjustment: float | None = None
@@ -338,8 +347,11 @@ def _build_end_page(
     else:
         # The exact long point, from the joint geometry: the tube must end
         # there whatever length (or cope) the model happens to have.
-        adjustment = result.long_point
-        if adjustment is not None and abs(adjustment) / to_unit >= _ADJUSTMENT_REPORT_THRESHOLD_CM:
+        adjustment = None if result.long_point is None else result.long_point / to_inches
+        if (
+            adjustment is not None
+            and abs(adjustment) / units.cm_to_unit >= _ADJUSTMENT_REPORT_THRESHOLD_CM
+        ):
             change = "adds" if adjustment > 0 else "removes"
             notes.append(
                 f"Cut length {change} {abs(adjustment):.3f}{units.unit_symbol} at this "
@@ -356,7 +368,7 @@ def _build_end_page(
     return CopePageData(
         end_label=end_label,
         cope_result=result,
-        od1=analysis.od,
+        od1=od_in,
         tube_name=analysis.body_name,
         has_bends=len(analysis.bends) > 0,
         waste_side=waste_side,

@@ -31,17 +31,18 @@ class CopePageData:
 
     Attributes:
         end_label: Page heading, e.g. "End A — Right end".
-        cope_result: The CopeResult from calculate_cope().
-        od1: Tube OD in display units (inches).
+        cope_result: The CopeResult from calculate_cope(), in inches (the template is drawn
+            1:1 in inches whatever the design's units).
+        od1: Tube OD in inches.
         tube_name: Name of the incoming tube.
         has_bends: Whether the tube has bends (affects SVG instructions).
         path_end: Which end of the analysed path this page is for.
         length_adjustment: Length added to this end's straight so the tube
-            ends at the cope's long point (display units; negative = trim).
+            ends at the cope's long point (the analysis's units; negative = trim).
             None when it could not be determined.
         notes: Extra lines printed on the template (e.g. cut-length change).
         end_letter: "A" (the bend sheet's START end) or "B"; "" if unknown.
-        receiving: The receiving tubes the cope was computed for (display units).
+        receiving: The receiving tubes the cope was computed for (inches).
         notcher_sheets: Notcher setup sheets (SVG), one per pass, printed after the template.
         end_side: The ViewCube side the end lies on ("Right", "+X"), or None.
     """
