@@ -14,6 +14,15 @@ import xml.etree.ElementTree as ET
 from typing import Literal
 
 from ..models.cope_data import CopeResult
+from .svg_draw import (
+    add_dashed_line as _add_dashed_line,
+    add_line as _add_line,
+    add_scale_bar as _add_scale_bar,
+    add_template_background as _add_template_background,
+    add_text as _add_text,
+    add_vertical_text as _add_vertical_text,
+    create_svg_root as _create_svg_root,
+)
 
 
 # SVG units: inches (1:1 scale for printing)
@@ -24,7 +33,6 @@ _FONT_SIZE_LABEL = 0.12  # Label font size in inches
 _FONT_SIZE_TITLE = 0.18  # Title font size
 _FONT_SIZE_SMALL = 0.09  # Small text
 _FONT_SIZE_INSTRUCTIONS = 0.09  # Instruction text
-_SCALE_BAR_LENGTH = 1.0  # 1-inch scale bar
 _REF_CIRCLE_RADIUS = 0.4  # Reference diagram circle radius
 _CUTTING_MARGIN = 0.5  # Extra paper on keep side for cutting grip and labels
 _LOBE_COLORS = ["#4488CC", "#CC7733", "#44AA44", "#AA4488"]
@@ -160,30 +168,6 @@ def generate_cope_svg(
         _add_reference_diagram(svg, ref_x, ref_y, result)
 
     return ET.tostring(svg, encoding="unicode", xml_declaration=True)
-
-
-def _create_svg_root(width: float, height: float) -> ET.Element:
-    """Create the SVG root element with proper dimensions for 1:1 printing."""
-    svg = ET.Element("svg")
-    svg.set("xmlns", "http://www.w3.org/2000/svg")
-    svg.set("width", f"{width}in")
-    svg.set("height", f"{height}in")
-    svg.set("viewBox", f"0 0 {width} {height}")
-    return svg
-
-
-def _add_template_background(
-    svg: ET.Element, x: float, y: float, w: float, h: float,
-) -> None:
-    """Draw the template area background and border."""
-    rect = ET.SubElement(svg, "rect")
-    rect.set("x", f"{x}")
-    rect.set("y", f"{y}")
-    rect.set("width", f"{w}")
-    rect.set("height", f"{h}")
-    rect.set("fill", "white")
-    rect.set("stroke", "#333333")
-    rect.set("stroke-width", "0.01")
 
 
 def _add_registration_marks(
@@ -652,17 +636,6 @@ def _add_depth_dimension(
     text.text = f"{max_z:.3f}\""
 
 
-def _add_scale_bar(svg: ET.Element, x: float, y: float) -> None:
-    """Add a 1-inch scale bar for print verification."""
-    bar_y = y
-    _add_line(svg, x, bar_y, x + _SCALE_BAR_LENGTH, bar_y, "#000000", 0.015)
-    # End ticks
-    _add_line(svg, x, bar_y - 0.05, x, bar_y + 0.05, "#000000", 0.01)
-    _add_line(svg, x + _SCALE_BAR_LENGTH, bar_y - 0.05, x + _SCALE_BAR_LENGTH, bar_y + 0.05, "#000000", 0.01)
-    _add_text(svg, x + _SCALE_BAR_LENGTH / 2, bar_y + 0.12, '1" scale bar — verify before cutting',
-              _FONT_SIZE_SMALL, "#000000", "middle")
-
-
 def _add_info_section(
     svg: ET.Element, x: float, y: float,
     result: CopeResult, od1: float, tube_name: str,
@@ -1043,62 +1016,3 @@ def _estimate_info_height(result: CopeResult, has_bends: bool, location: str = "
 
 
 # --- SVG helpers ---
-
-def _add_line(
-    svg: ET.Element, x1: float, y1: float, x2: float, y2: float,
-    color: str, width: float,
-) -> None:
-    """Add a solid line to the SVG."""
-    line = ET.SubElement(svg, "line")
-    line.set("x1", f"{x1}")
-    line.set("y1", f"{y1}")
-    line.set("x2", f"{x2}")
-    line.set("y2", f"{y2}")
-    line.set("stroke", color)
-    line.set("stroke-width", f"{width}")
-
-
-def _add_dashed_line(
-    svg: ET.Element, x1: float, y1: float, x2: float, y2: float,
-    color: str, width: float,
-) -> None:
-    """Add a dashed line to the SVG."""
-    line = ET.SubElement(svg, "line")
-    line.set("x1", f"{x1}")
-    line.set("y1", f"{y1}")
-    line.set("x2", f"{x2}")
-    line.set("y2", f"{y2}")
-    line.set("stroke", color)
-    line.set("stroke-width", f"{width}")
-    line.set("stroke-dasharray", "0.05,0.03")
-
-
-def _add_text(
-    svg: ET.Element, x: float, y: float, text: str,
-    font_size: float, color: str, anchor: str,
-) -> None:
-    """Add text to the SVG."""
-    elem = ET.SubElement(svg, "text")
-    elem.set("x", f"{x}")
-    elem.set("y", f"{y}")
-    elem.set("font-family", "Arial, Helvetica, sans-serif")
-    elem.set("font-size", f"{font_size}")
-    elem.set("fill", color)
-    elem.set("text-anchor", anchor)
-    elem.text = text
-
-
-def _add_vertical_text(
-    svg: ET.Element, x: float, y: float, text: str,
-    font_size: float, color: str,
-) -> None:
-    """Add vertically rotated text (reads bottom-to-top)."""
-    elem = ET.SubElement(svg, "text")
-    elem.set("x", f"{x}")
-    elem.set("y", f"{y}")
-    elem.set("font-family", "Arial, Helvetica, sans-serif")
-    elem.set("font-size", f"{font_size}")
-    elem.set("fill", color)
-    elem.set("text-anchor", "start")
-    elem.set("transform", f"rotate(-90,{x},{y})")
-    elem.text = text
