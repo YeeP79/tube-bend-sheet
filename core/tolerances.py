@@ -58,7 +58,8 @@ MIN_COPE_INCLINATION_DEG: float = 10.0
 # Maximum notcher degree wheel setting above which Method C is recommended.
 # 90 - 25 = 65: inclination angles below 25° are too acute for reliable
 # notcher work.
-# On a VersaNotcher-style wheel, 0° = perpendicular T-joint, higher = steeper.
+# This is degrees from square (0 = T-joint). Dials differ: the VersaNotcher
+# reads 0 with the saw parallel to the tube (its dial = 90 - this angle).
 MAX_NOTCHER_ANGLE: float = 65.0
 
 # Holesaw depth (inches) above which the notcher cannot complete

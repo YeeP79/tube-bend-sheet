@@ -33,7 +33,9 @@ VECTOR_SCHEMA: JsonObject = {
 
 DESCRIPTION = (
     "Cope a tube end where it meets one or more receiving tubes: notcher angle (offset from "
-    "perpendicular, 0 = T-joint) and rotation mark per pass, method (A single pass / B multi-pass "
+    "square, 0 = T-joint; saw_to_tube_angle is the same setting for dials that read 0 with the "
+    "saw parallel to the tube, like the VersaNotcher) and rotation mark (clockwise from REF "
+    "looking at the tube end) per pass, method (A single pass / B multi-pass "
     "/ C shallow receiver), depth from the long point, warnings, and optionally the printable 1:1 "
     "wrap template (.svg). Geometry as vectors in any frame: tube_direction points along the tube "
     "INTO the joint; each receiver has an OD and its axis; reference is the back-of-bend direction "
@@ -166,6 +168,7 @@ def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObje
         return {
             'receiver': item.receiver_name,
             'notcher_angle': round(item.notcher_angle, 2),
+            'saw_to_tube_angle': round(90.0 - item.notcher_angle, 2),
             'rotation_mark': round(item.rotation_mark, 1),
             'plunge_depth': length(item.plunge_depth),
             'holesaw_depth_required': length(item.holesaw_depth_required),

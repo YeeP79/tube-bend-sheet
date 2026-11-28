@@ -194,3 +194,10 @@ def test_crossing_centerlines_have_no_offset_direction() -> None:
     (cope_pass,) = _cope(crossing).passes
     assert cope_pass.axis_offset == pytest.approx(0.0, abs=1e-9)
     assert cope_pass.axis_offset_direction is None
+
+
+def test_notcher_setting_names_both_dials() -> None:
+    """v31: 30 from square is 60 on a dial that reads 0 with the saw parallel (VersaNotcher)."""
+    from core.cope_template import notcher_setting
+    assert notcher_setting(30.0) == "30.0° from square (60.0° between saw and tube)"
+    assert notcher_setting(0.0) == "0.0° from square (90.0° between saw and tube)"

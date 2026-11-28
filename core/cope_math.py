@@ -254,8 +254,9 @@ def _compute_inclination_angle(v1: Vector3D, v2: Vector3D) -> float:
     The inclination angle (a.k.a. included angle) is the geometric angle
     between the tube axis vectors (0-90 range). It is used internally for
     saddle math (sin(alpha) in the z-profile and holesaw depth formulas).
-    The notcher degree wheel reads the *complement*:
-    notcher_setting = 90 - inclination_angle.
+    CopePass.notcher_angle is the *complement*, degrees from square:
+    90 - inclination_angle. Dials differ: one that reads 0 with the saw
+    parallel to the tube (the VersaNotcher) reads the inclination itself.
 
     Args:
         v1: Incoming tube unit vector

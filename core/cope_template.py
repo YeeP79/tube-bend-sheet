@@ -338,6 +338,25 @@ def apex_angle(profile: list[float]) -> int | None:
     return max(range(len(profile)), key=lambda i: profile[i]) % 360
 
 
+def notcher_setting(notcher_angle: float) -> str:
+    """A notcher angle said both ways, so neither kind of dial is misread.
+
+    Notcher dials differ: some read 0 with the saw square to the tube, others
+    (the VersaNotcher) read 0 with the saw parallel to it, i.e. the angle
+    between saw and tube.
+
+    Args:
+        notcher_angle: Degrees from square (0 = T-joint), as CopePass gives it.
+
+    Returns:
+        E.g. "30.0\u00b0 from square (60.0\u00b0 between saw and tube)".
+    """
+    return (
+        f"{notcher_angle:.1f}\u00b0 from square "
+        f"({90.0 - notcher_angle:.1f}\u00b0 between saw and tube)"
+    )
+
+
 def apex_from_ref(result: CopeResult) -> int | None:
     """The deepest cut, in degrees clockwise from REF seen from the coped end.
 
@@ -723,7 +742,7 @@ def _add_info_section(
         line_y += 0.15
 
         _add_text(svg, x + 0.1, line_y,
-                  f"Notcher angle: {cope_pass.notcher_angle:.1f}\u00b0",
+                  f"Notcher angle: {notcher_setting(cope_pass.notcher_angle)}",
                   _FONT_SIZE_SMALL, "#333333", "start")
         line_y += 0.13
 
@@ -859,7 +878,7 @@ def _add_notcher_procedure_a(
     cope_pass = result.passes[0]
     _add_text(svg, x, y, "NOTCHER PROCEDURE:", _FONT_SIZE_LABEL, "#2266AA", "start")
     steps = [
-        f"1. Set notcher degree wheel to {cope_pass.notcher_angle:.1f}\u00b0",
+        f"1. Set the notcher to {notcher_setting(cope_pass.notcher_angle)}",
         f"2. Mark tube at {cope_pass.rotation_mark:.1f}\u00b0 CW from REF, looking at the tube end{_mark_vs_apex_hint(result, cope_pass.rotation_mark)}",
         "3. Align the rotation mark with the center of the holesaw",
         "4. Push tube through the holesaw in a single continuous pass",
@@ -895,7 +914,7 @@ def _add_notcher_procedure_b(
         _add_text(svg, x + 0.1, line_y, f"{label}:", _FONT_SIZE_LABEL, "#000000", "start")
         line_y += 0.15
         _add_text(svg, x + 0.2, line_y,
-                  f"a. Set notcher degree wheel to {cope_pass.notcher_angle:.1f}\u00b0",
+                  f"a. Set the notcher to {notcher_setting(cope_pass.notcher_angle)}",
                   _FONT_SIZE_INSTRUCTIONS, "#333333", "start")
         line_y += 0.13
         _add_text(svg, x + 0.2, line_y,
