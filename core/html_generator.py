@@ -5,7 +5,7 @@ from __future__ import annotations
 import html as html_lib
 
 from ..models.bend_data import BendSheetData
-from .formatting import format_length, get_precision_label
+from .formatting import format_cut_length, format_length, get_precision_label
 
 
 def _escape_html(text: str | None) -> str:
@@ -84,7 +84,7 @@ def _generate_title_section(data: BendSheetData) -> str:
         html += f'<div class="bender-info">{" | ".join(bender_parts)}</div>\n'
 
     # Header info
-    html += f'<div class="header-info">Cut Length: {format_length(data.total_cut_length, precision, units)} '
+    html += f'<div class="header-info">Cut Length: {format_cut_length(data.total_cut_length, precision, units, data.cut_rounding)} '
     html += f'&nbsp;|&nbsp; CLR: {format_length(data.clr, precision, units)}</div>\n'
 
     return html
@@ -313,7 +313,7 @@ def _generate_procedure(data: BendSheetData) -> str:
     units = data.units
 
     html = '<div class="procedure">\n<p><b>Procedure:</b></p>\n<ol>\n'
-    html += f"<li>Cut tube to {format_length(data.total_cut_length, precision, units)}</li>\n"
+    html += f"<li>Cut tube to {format_cut_length(data.total_cut_length, precision, units, data.cut_rounding)}</li>\n"
 
     # Material cut from each end; start + centerline + end == cut length
     start_cut = data.start_offset
@@ -393,7 +393,7 @@ def _generate_specifications(data: BendSheetData) -> str:
     html += f"<tr><td>Direction</td><td>{_escape_html(data.travel_direction)}</td></tr>\n"
     html += f"<tr><td>Precision</td><td>{get_precision_label(precision, units)}</td></tr>\n"
     html += f"<tr><td>Total Centerline</td><td>{format_length(data.total_centerline, precision, units)}</td></tr>\n"
-    html += f"<tr><td>Cut Length</td><td>{format_length(data.total_cut_length, precision, units)}</td></tr>\n"
+    html += f"<tr><td>Cut Length</td><td>{format_cut_length(data.total_cut_length, precision, units, data.cut_rounding)}</td></tr>\n"
 
     if data.extra_material > 0:
         html += f"<tr><td>Extra Grip Material</td><td>{format_length(data.extra_material, precision, units)}</td></tr>\n"

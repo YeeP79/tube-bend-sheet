@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .types import CutRounding
+
 
 @dataclass(slots=True)
 class BendSheetParams:
@@ -32,3 +34,4 @@ class BendSheetParams:
     wall_thickness: float = 0.0  # Wall thickness from tube profile
     material_type: str = ""  # Material type from tube profile
     apply_compensation: bool = False  # Whether to apply bender compensation
+    cut_rounding: CutRounding = "nearest"  # How the cut length is rounded for display

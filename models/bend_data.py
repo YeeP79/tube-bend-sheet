@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .types import Vector3D, Point3D, SegmentType
+from .types import CutRounding, Vector3D, Point3D, SegmentType
 from .units import UnitConfig
 
 
@@ -93,6 +93,7 @@ class GeometrySpecs:
     units: UnitConfig
     clr_mismatch: bool = False
     clr_values: list[float] = field(default_factory=list)
+    cut_rounding: CutRounding = "nearest"
 
 
 @dataclass(slots=True)
@@ -198,6 +199,7 @@ class BendSheetData:
     wall_thickness: float = 0.0
     material_type: str = ""
     apply_compensation: bool = False
+    cut_rounding: CutRounding = "nearest"  # how the cut length is rounded for display
     compensation_warnings: list[str] = field(default_factory=list)
 
     @property
@@ -251,6 +253,7 @@ class BendSheetData:
             units=self.units,
             clr_mismatch=self.clr_mismatch,
             clr_values=self.clr_values,
+            cut_rounding=self.cut_rounding,
         )
 
     @property
@@ -332,6 +335,7 @@ class BendSheetData:
             units=geometry.units,
             clr_mismatch=geometry.clr_mismatch,
             clr_values=geometry.clr_values,
+            cut_rounding=geometry.cut_rounding,
             # PathData
             straights=path.straights,
             bends=path.bends,

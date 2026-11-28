@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import math
 
+from ..models.types import CutRounding
 from ..models.units import UnitConfig
+
+_ROUNDING_SLACK: float = 1e-9
+"""Float noise allowed before rounding up/down moves to the next step (54.75 stays 54.75)."""
 
 
 def gcd(a: int, b: int) -> int:
@@ -98,6 +102,47 @@ def format_length(value: float, precision: int, units: UnitConfig) -> str:
         return f"{format_metric(value, precision)}{units.unit_symbol}"
     else:
         return f'{decimal_to_fraction(value, precision)}{units.unit_symbol}'
+
+
+def round_length(
+    value: float, precision: int, units: UnitConfig, mode: CutRounding = "nearest",
+) -> float:
+    """Snap a length to its display step: 1/precision inch, or precision decimal places.
+
+    Args:
+        value: Length in display units
+        precision: Fraction denominator (imperial) or decimal places (metric); 0 = exact
+        units: Unit configuration
+        mode: "nearest", "up" (never short) or "down"
+
+    Returns:
+        The snapped length (unchanged for precision 0, or for nearest, which
+        format_length already rounds)
+    """
+    if precision <= 0 or mode == "nearest" or math.isnan(value) or math.isinf(value):
+        return value
+    step = 10.0 ** -precision if units.is_metric else 1.0 / precision
+    steps = value / step
+    if mode == "up":
+        return math.ceil(steps - _ROUNDING_SLACK) * step
+    return math.floor(steps + _ROUNDING_SLACK) * step
+
+
+def format_cut_length(
+    value: float, precision: int, units: UnitConfig, mode: CutRounding = "nearest",
+) -> str:
+    """The cut length as the shop reads it, rounded the way the user chose.
+
+    Args:
+        value: Exact cut length in display units
+        precision: Display precision
+        units: Unit configuration
+        mode: Cut rounding mode
+
+    Returns:
+        Formatted length with unit symbol
+    """
+    return format_length(round_length(value, precision, units, mode), precision, units)
 
 
 def get_precision_label(precision: int, units: UnitConfig) -> str:

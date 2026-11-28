@@ -13,10 +13,11 @@ from pathlib import Path
 from bsw_contract import CallContext, JsonObject, Tool
 
 from ..core.bend_sheet_pipeline import BendSheetPipeline, GenerationResult
-from ..core.formatting import format_length
+from ..core.formatting import format_cut_length, format_length
 from ..core.html_generator import generate_html_bend_sheet
 from ..models.bend_data import BendData, BendSheetData, StraightSection
 from ..models.bend_sheet_params import BendSheetParams
+from ..models.types import CUT_ROUNDING_MODES, CutRounding
 from .output_files import output_path
 from .tooling import TOOLING_ONE_OF, TOOLING_SCHEMA_PROPERTIES, Tooling, resolve_tooling
 from .values import number
@@ -50,6 +51,13 @@ SHEET_OPTION_PROPERTIES: JsonObject = {
         'description': 'Extra material at the START end (walked down or trimmed after).',
     },
     'end_allowance': {'type': 'number', 'minimum': 0, 'default': 0},
+    'cut_rounding': {
+        'type': 'string',
+        'enum': list(CUT_ROUNDING_MODES),
+        'default': 'nearest',
+        'description': 'How the cut length is rounded to the precision: nearest, up (never '
+        'short: trim after) or down. Marks are always to the nearest.',
+    },
     'add_allowance_with_grip_extension': {'type': 'boolean', 'default': False},
     'add_allowance_with_tail_extension': {'type': 'boolean', 'default': False},
     'html_file': {
@@ -144,6 +152,25 @@ def build_path(
     return sections, bend_data
 
 
+def cut_rounding_arg(args: JsonObject) -> CutRounding:
+    """The ``cut_rounding`` argument (nearest when absent).
+
+    Args:
+        args: Tool arguments
+
+    Returns:
+        The rounding mode
+
+    Raises:
+        ValueError: If it is not one of CUT_ROUNDING_MODES
+    """
+    value = args.get('cut_rounding', 'nearest')
+    for mode in CUT_ROUNDING_MODES:
+        if value == mode:
+            return mode
+    raise ValueError(f"cut_rounding must be one of {', '.join(CUT_ROUNDING_MODES)}, got {value!r}")
+
+
 def sheet_params(
     args: JsonObject, tooling: Tooling, precision: int, travel_reversed: bool = False
 ) -> BendSheetParams:
@@ -175,6 +202,7 @@ def sheet_params(
         die_notes=tooling.die_notes,
         add_allowance_with_grip_extension=bool(args.get('add_allowance_with_grip_extension')),
         add_allowance_with_tail_extension=bool(args.get('add_allowance_with_tail_extension')),
+        cut_rounding=cut_rounding_arg(args),
     )
 
 
@@ -235,7 +263,13 @@ def summarize(data: BendSheetData) -> JsonObject:
             'clr': round(data.clr, RESULT_DECIMALS),
             'die_offset': round(data.die_offset, RESULT_DECIMALS),
         },
-        'cut_length': length(data.total_cut_length),
+        'cut_length': {
+            **length(data.total_cut_length),
+            'display': format_cut_length(
+                data.total_cut_length, data.precision, units, data.cut_rounding
+            ),
+            'rounding': data.cut_rounding,
+        },
         'centerline': length(data.total_centerline),
         'start_offset': length(data.start_offset),
         'end_offset': length(data.end_offset),

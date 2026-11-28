@@ -318,6 +318,7 @@ class BendSheetPipeline:
             units=self._units,
             clr_mismatch=clr_mismatch,
             clr_values=clr_values,
+            cut_rounding=params.cut_rounding,
         )
         path_data = PathData(
             straights=straights,

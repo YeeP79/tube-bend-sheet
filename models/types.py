@@ -15,3 +15,8 @@ ElementType = Literal["line", "arc"]
 
 # Segment types in the bend sheet output
 SegmentType = Literal["straight", "bend"]
+
+# How the cut length is rounded to the display precision. A shop that would
+# rather trim than come up short rounds up.
+CutRounding = Literal["nearest", "up", "down"]
+CUT_ROUNDING_MODES: tuple[CutRounding, ...] = ("nearest", "up", "down")

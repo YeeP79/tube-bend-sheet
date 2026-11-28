@@ -12,6 +12,7 @@ from bsw_contract.testing import StubContext
 import TubeFabrication.bsw_module as bsw_module
 from TubeFabrication.bsw_tools.bend_sheet_tool import build_path, make_bend_sheet_tool
 from TubeFabrication.bsw_tools.output_files import output_path
+from TubeFabrication.bsw_tools.units import unit_config
 from TubeFabrication.bsw_tools.values import number
 from TubeFabrication.core.bend_sheet_pipeline import BendSheetPipeline
 from TubeFabrication.models.bend_data import BendData, StraightSection
@@ -72,7 +73,7 @@ class TestTrapezoidV31:
 
     def test_cut_length(self, run):
         result = run(**v31_args())
-        assert result['cut_length'] == {'value': 54.729, 'display': '54 3/4"'}
+        assert result['cut_length'] == {'value': 54.729, 'display': '54 3/4"', 'rounding': 'nearest'}
         assert result['centerline']['value'] == 53.729
 
     def test_marks(self, run):
@@ -308,3 +309,49 @@ class TestPipeline:
         assert source.asked == [('d175', 'dom')]
         assert result.data is not None
         assert result.data.compensation_warnings == []
+
+
+
+# -- Cut length rounding ------------------------------------------------------------------
+
+
+class TestCutRounding:
+    """The cut length rounds the way the shop wants; marks always to the nearest."""
+
+    def test_up_never_comes_up_short(self, run):
+        result = run(**v31_args(cut_rounding='up', start_allowance=0.5161, end_allowance=0.5161))
+        # exact 54.7612 -> nearest 54 3/4 (short), up 54 13/16
+        assert result['cut_length']['value'] == pytest.approx(54.7612, abs=1e-3)
+        assert result['cut_length']['display'] == '54 13/16"'
+        assert result['cut_length']['rounding'] == 'up'
+        nearest = run(**v31_args(start_allowance=0.5161, end_allowance=0.5161))
+        assert nearest['cut_length']['display'] == '54 3/4"'
+        assert [m['from_start']['display'] for m in result['marks']] == [
+            m['from_start']['display'] for m in nearest['marks']
+        ]
+
+    def test_down(self, run):
+        assert run(**v31_args(cut_rounding='down'))['cut_length']['display'] == '54 11/16"'
+
+    def test_bad_mode(self, run):
+        with pytest.raises(ValueError, match='cut_rounding must be one of nearest, up, down'):
+            run(**v31_args(cut_rounding='ceiling'))
+
+    def test_the_printable_sheet_rounds_the_same_way(self, run, tmp_path):
+        result = run(**v31_args(cut_rounding='up', start_allowance=0.5161, end_allowance=0.5161,
+                                html_file='up.html'))
+        text = Path(result['html_file']).read_text(encoding='utf-8')
+        assert '54 13/16' in text and 'Cut Length: 54 3/4' not in text
+
+
+class TestRoundLength:
+    def test_imperial_and_metric_steps(self):
+        from TubeFabrication.core.formatting import round_length
+        inches, mm = unit_config({}), unit_config({'units': 'mm'})
+        assert round_length(54.7612, 16, inches, 'up') == pytest.approx(54.8125)
+        assert round_length(54.7612, 16, inches, 'down') == pytest.approx(54.75)
+        assert round_length(54.7612, 16, inches, 'nearest') == 54.7612
+        assert round_length(1390.12, 1, mm, 'up') == pytest.approx(1390.2)
+        assert round_length(1390.12, 0, mm, 'up') == 1390.12  # auto precision: exact
+        assert round_length(54.75, 16, inches, 'up') == pytest.approx(54.75)
+        assert math.isnan(round_length(float('nan'), 16, inches, 'up'))
