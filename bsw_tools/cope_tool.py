@@ -12,7 +12,7 @@ from pathlib import Path
 from bsw_contract import CallContext, JsonObject, Tool
 
 from ..core.cope_math import calculate_cope
-from ..core.cope_template import apex_angle, cope_depth, generate_cope_svg
+from ..core.cope_template import apex_from_ref, cope_depth, generate_cope_svg
 from ..models.cope_data import CopePass, CopeResult, ReceivingTube
 from ..models.types import Vector3D
 from ..models.units import UnitConfig
@@ -184,7 +184,7 @@ def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObje
         'cope_depth': length(cope_depth(result.z_profile)),
         'long_point': None if result.long_point is None else length(result.long_point),
         'overhang_degrees': len(result.overhang_degrees),
-        'apex_deg_from_ref': apex_angle(result.z_profile),
+        'apex_deg_from_ref': apex_from_ref(result),
         'has_bend_reference': result.has_bend_reference,
         'reference_description': result.reference_description,
         'warnings': list(result.warnings),

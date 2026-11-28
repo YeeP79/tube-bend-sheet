@@ -274,7 +274,7 @@ def _mark_vs_apex_hint(result: CopeResult, rotation_mark: float) -> str:
     For a single receiver the deepest cut (APEX) sits 180° from the rotation
     mark, so aligning the mark with APEX would rotate the tube half a turn.
     """
-    apex = apex_angle(result.z_profile)
+    apex = apex_from_ref(result)
     if apex is None:
         return ""
     diff = abs((apex - rotation_mark) % 360.0 - 180.0)
@@ -291,9 +291,12 @@ def printed_profile(result: CopeResult) -> list[float]:
     long point (the tube end), so the minimum is 0 and the maximum is
     cope_depth().
 
-    The saddle formula indexes its z-profile CW from the cope end; a template
-    wrapped printed side out runs CCW, so the profile is reflected
-    (d -> (360-d) % 360) so the physical cope matches the model.  The formula
+    The z-profile is indexed counterclockwise seen from the coped end
+    (positive about the tube direction, which points out of the end). A
+    template wrapped printed side out, TUBE END at the bottom of the sheet,
+    runs left to right CLOCKWISE seen from the coped end, so the profile is
+    reflected (d -> (360-d) % 360) so the physical cope matches the model
+    (proved against world geometry in tests/test_cope_directions.py).  The formula
     measures z from the receiver's axis crossing, so a larger receiver leaves
     a floor under the curve; the bend sheet cut length runs to the long point,
     so depth is measured from there.
@@ -324,10 +327,30 @@ def cope_depth(z_profile: list[float]) -> float:
 
 
 def apex_angle(profile: list[float]) -> int | None:
-    """Angle (degrees from REF) of the deepest point, or None if no profile."""
+    """Index of the deepest point of a profile, or None if no profile.
+
+    On :func:`printed_profile` this is degrees clockwise from REF seen from
+    the coped end (:func:`apex_from_ref`); on the raw z-profile it is
+    counterclockwise.
+    """
     if not profile:
         return None
     return max(range(len(profile)), key=lambda i: profile[i]) % 360
+
+
+def apex_from_ref(result: CopeResult) -> int | None:
+    """The deepest cut, in degrees clockwise from REF seen from the coped end.
+
+    The same frame as the printed template's left-to-right index and the
+    passes' rotation marks.
+
+    Args:
+        result: The cope calculation.
+
+    Returns:
+        The angle, or None when the result has no profile.
+    """
+    return apex_angle(printed_profile(result))
 
 
 def choose_seam_angle(apex: int | None) -> int:
@@ -397,9 +420,10 @@ def _add_profile_curve(
 def _reflect_profile(profile: list[float]) -> list[float]:
     """Reflect a 360-degree profile for outside-surface template wrapping.
 
-    Maps index d to index (N-d)%N, converting a CW-indexed profile into
-    the CCW left-to-right layout used by printed wrap templates.  Index 0
-    (REF) and index N/2 (180°) are invariant.
+    Maps index d to index (N-d)%N, converting the z-profile's
+    counterclockwise index (seen from the coped end) into the clockwise
+    left-to-right layout of printed wrap templates.  Index 0 (REF) and
+    index N/2 (180°) are invariant.
     """
     n = len(profile)
     if n == 0:
@@ -704,7 +728,7 @@ def _add_info_section(
         line_y += 0.13
 
         _add_text(svg, x + 0.1, line_y,
-                  f"Rotation mark: {cope_pass.rotation_mark:.1f}\u00b0 CW from reference",
+                  f"Rotation mark: {cope_pass.rotation_mark:.1f}\u00b0 CW from REF, looking at the tube end",
                   _FONT_SIZE_SMALL, "#333333", "start")
         line_y += 0.13
 
@@ -836,7 +860,7 @@ def _add_notcher_procedure_a(
     _add_text(svg, x, y, "NOTCHER PROCEDURE:", _FONT_SIZE_LABEL, "#2266AA", "start")
     steps = [
         f"1. Set notcher degree wheel to {cope_pass.notcher_angle:.1f}\u00b0",
-        f"2. Mark tube at {cope_pass.rotation_mark:.1f}\u00b0 CW from reference{_mark_vs_apex_hint(result, cope_pass.rotation_mark)}",
+        f"2. Mark tube at {cope_pass.rotation_mark:.1f}\u00b0 CW from REF, looking at the tube end{_mark_vs_apex_hint(result, cope_pass.rotation_mark)}",
         "3. Align the rotation mark with the center of the holesaw",
         "4. Push tube through the holesaw in a single continuous pass",
         "5. Compare cut profile against the printed template to verify",
@@ -875,7 +899,7 @@ def _add_notcher_procedure_b(
                   _FONT_SIZE_INSTRUCTIONS, "#333333", "start")
         line_y += 0.13
         _add_text(svg, x + 0.2, line_y,
-                  f"b. Rotate tube {cope_pass.rotation_mark:.1f}\u00b0 CW from reference",
+                  f"b. Rotate tube {cope_pass.rotation_mark:.1f}\u00b0 CW from REF, looking at the tube end",
                   _FONT_SIZE_INSTRUCTIONS, "#333333", "start")
         line_y += 0.13
         _add_text(svg, x + 0.2, line_y,
@@ -908,7 +932,7 @@ def _add_bent_tube_procedure(
         f"1. Locate the {mark_text} reference marks at each tube end (marked before bending)",
         "2. Wrap template around tube end with REF marks aligned to reference marks",
         "3. Tape in place and scribe along the cope profile curve (the cut edge of template)",
-        f"4. Rotation mark: {rotation_text}\u00b0 CW from reference \u2014 use for verification only",
+        f"4. Rotation mark: {rotation_text}\u00b0 CW from REF, looking at the tube end \u2014 use for verification only",
     ]
     line_y = y + 0.18
     for step in steps:
@@ -921,8 +945,8 @@ def _add_reference_diagram(
 ) -> None:
     """Add cross-section diagram: REF at top, rotation mark, and APEX.
 
-    Angles are CW from REF viewed from the coped end, matching the
-    "CW from reference" wording in the settings.
+    Angles are CW from REF looking at the tube end, the same frame as the
+    passes' rotation marks and the template's left-to-right index.
     """
     r = _REF_CIRCLE_RADIUS
 
@@ -962,7 +986,7 @@ def _add_reference_diagram(
                       _FONT_SIZE_SMALL, _WARNING_COLOR, "middle")
 
     # Deepest cut — the same point as the template's APEX line
-    apex = apex_angle(result.z_profile)
+    apex = apex_from_ref(result)
     if apex is not None:
         apex_rad = math.radians(apex)
         _add_dashed_line(svg, cx, cy, cx + r * math.sin(apex_rad),

@@ -266,16 +266,17 @@ def _compute_rotation_mark(
     reference_vector: Vector3D | None,
 ) -> float:
     """
-    Compute how many degrees CW to rotate the tube from reference to cope apex.
+    The receiver's direction around the tube, in the z-profile's own frame.
 
-    The cope apex is the deepest point of the saddle cut, located in the
-    plane containing both centerlines, on the side facing the receiving tube.
-
-    Convention: 0 degrees = reference mark (back-of-bend or user scribe).
-    Angles increase clockwise when viewed from the coped end.
+    The receiver axis projected onto the tube's cross-section, measured from
+    the reference. Convention: 0 degrees = reference mark (back-of-bend or
+    user scribe); positive about v1, which points out of the coped end, so
+    angles increase COUNTERCLOCKWISE seen from the coped end, like the
+    z-profile index. The fabricator's rotation mark is the clockwise reading
+    (:func:`_clockwise_from_end`), like the printed template.
 
     Args:
-        v1: Incoming tube unit vector (points away from coped end)
+        v1: Incoming tube unit vector (points out of the coped end, into the joint)
         v2: Receiving tube unit vector
         reference_vector: Back-of-bend direction projected into cross-section,
             or None to use an arbitrary reference (first perpendicular axis).
@@ -302,21 +303,33 @@ def _compute_rotation_mark(
     else:
         ref_dir = _arbitrary_perpendicular(v1)
 
-    # Compute signed angle from ref_dir to apex_dir, CW when viewed
-    # from coped end (looking along v1 direction).
-    # CW from coped end = negative rotation about v1
+    # Signed angle from ref_dir to apex_dir, positive about v1
     cos_a = max(-1.0, min(1.0, dot_product(ref_dir, apex_dir)))
     angle = math.degrees(math.acos(cos_a))
 
-    # Determine sign using cross product
+    # Positive about v1 when ref x apex points along v1
     cross = cross_product(ref_dir, apex_dir)
-    # If cross is in same direction as v1, the rotation is CCW from coped end
-    # (i.e., CW from coped end is the opposite)
     sign = dot_product(cross, v1)
     if sign < 0:
         angle = 360.0 - angle
 
     return angle % 360.0
+
+
+def _clockwise_from_end(azimuth: float) -> float:
+    """A z-profile-frame angle (CCW seen from the coped end) read clockwise.
+
+    The printed template runs left to right clockwise seen from the coped
+    end (TUBE END at the bottom of the sheet, printed side out), so every
+    angle given to the fabricator is clockwise.
+
+    Args:
+        azimuth: Degrees, counterclockwise seen from the coped end.
+
+    Returns:
+        The same direction in degrees clockwise from REF, [0, 360), 0.1 resolution.
+    """
+    return round((360.0 - azimuth) % 360.0, 1) % 360.0
 
 
 def _arbitrary_perpendicular(v: Vector3D) -> Vector3D:
@@ -863,7 +876,7 @@ def _create_cope_pass(
     )
     return CopePass(
         notcher_angle=round(notcher_angle, 1),
-        rotation_mark=round(azimuth, 1),
+        rotation_mark=_clockwise_from_end(azimuth),
         plunge_depth=round(plunge_depth, 3),
         is_pass_through=is_pass_through,
         lobe_span_degrees=round(lobe_span_degrees, 1),
