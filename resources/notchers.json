@@ -1,0 +1,58 @@
+{
+  "version": "1.0",
+  "notchers": [
+    {
+      "id": "c4e1a7d2",
+      "name": "Rogue Fabrication VersaNotcher",
+      "kind": "holesaw",
+      "dial_zero": "parallel",
+      "dial_step": 2.5,
+      "left": {
+        "travel": 125.0,
+        "min_cut_through": 32.5,
+        "measured_with": "1.75 OD tube, 1.75 dia x 2 deep holesaw (2026-11-28)"
+      },
+      "right": {
+        "travel": 100.0,
+        "min_cut_through": 45.0,
+        "measured_with": "1.75 OD tube, 1.75 dia x 2 deep holesaw (2026-11-28)"
+      },
+      "offset_max": 3.65125,
+      "offset_step": 0.3175,
+      "offset_center_reading": 0.0,
+      "lateral_miss": {
+        "intercept": 3.78206,
+        "slope": 1.304
+      },
+      "pivot_to_far_jaw": 13.6525,
+      "pivot_to_near_jaw": 6.0325,
+      "tube_od_min": 1.905,
+      "tube_od_max": 6.0325,
+      "clamp_on_bend": false,
+      "holesaws": [
+        {
+          "id": "hs175x2",
+          "diameter": 4.445,
+          "depth": 5.08,
+          "depth_measured": false,
+          "notes": "nominal depth"
+        },
+        {
+          "id": "hs175x3",
+          "diameter": 4.445,
+          "depth": 7.62,
+          "depth_measured": false,
+          "notes": "nominal depth"
+        },
+        {
+          "id": "hs175x4",
+          "diameter": 4.445,
+          "depth": 10.16,
+          "depth_measured": false,
+          "notes": "nominal depth"
+        }
+      ],
+      "notes": "Lengths in cm. Sides seen from above, standing behind where the tube feeds in. Dial reads 0 with the saw parallel to the tube (90 = square). Left travel 125 (seen), right about 100 (from photos). Pivot to jaws measured along the tube; far edge is the jaw face, recessed 3/8 into the housing. Lateral miss fitted from 1.75, 1.5 and 1.0 tubes against the 1 inch arbor (residual <= 0.015 in); offset 0 centers every size vertically. Tube capacity: 3/4 to 2 on a bend, 2 3/8 straight (Rogue)."
+    }
+  ]
+}
