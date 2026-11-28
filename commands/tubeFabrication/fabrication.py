@@ -12,13 +12,15 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from ...core.bend_sheet_pipeline import BendSheetPipeline, GenerationResult
-from ...core.cope_path import apply_end_length_adjustments
+from ...core.cope_path import apply_end_length_adjustments, straight_behind_cope
+from ...core.notcher_pages import notcher_sheets
 from ..createBendSheet.selection_sheet import travel_labels
 from .body_analyzer import BodyAnalysisResult, build_cope_pages
 
 if TYPE_CHECKING:
     from ...core.combined_output import CopePageData
     from ...models.bend_sheet_params import BendSheetParams
+    from ...models.notcher import Notcher
     from ...models.units import UnitConfig
 
 
@@ -100,3 +102,43 @@ def generate_tube_fabrication(
         ends_with_arc=ends_with_arc,
     )
     return TubeFabrication(result, travel, opposite, cope_pages)
+
+
+def attach_notcher_sheets(
+    cope_pages: list[CopePageData],
+    analysis: BodyAnalysisResult,
+    notcher: Notcher,
+    units: UnitConfig,
+    precision: int,
+) -> int:
+    """Give each cope page its notcher setup sheets (one per pass), printed after it.
+
+    Args:
+        cope_pages: The pages, computed in ``units`` (the analysis's units).
+        analysis: The body analysis the pages came from (for the straight behind each cut).
+        notcher: The notcher profile.
+        units: The units of the analysis, the pages, and the cards.
+        precision: Display precision for the cards.
+
+    Returns:
+        How many sheets were attached.
+    """
+    count = 0
+    lengths = [straight.length for straight in analysis.straights]
+    for page in cope_pages:
+        at_start = page.path_end == "start"
+        page.notcher_sheets = notcher_sheets(
+            page.cope_result, notcher, result_units=units, units=units, precision=precision,
+            tube_od=page.od1,
+            receiver_ods={tube.name: tube.od for tube in page.receiving},
+            available_straight=straight_behind_cope(
+                lengths,
+                has_bends=bool(analysis.bends),
+                end_in_bend=analysis.starts_with_bend if at_start else analysis.ends_with_bend,
+                path_end=page.path_end,
+                long_point_adjustment=page.length_adjustment,
+            ),
+            title=f"{page.tube_name} - {page.end_label}",
+        )
+        count += len(page.notcher_sheets)
+    return count

@@ -18,7 +18,11 @@ from ...core.view_cube import end_side
 from ...core.tolerances import TUBE_OD_MATCH_CM
 from ..createBendSheet.die_filter import DieFilter
 
+NOTCHER_INPUT_ID = "notcher"
+NOTCHER_NONE = "None (wrap templates only)"
+
 if TYPE_CHECKING:
+    from ...models.notcher import Notcher
     from ...storage.tubes import TubeManager
     from .body_analyzer import BodyAnalysisResult
 
@@ -36,8 +40,10 @@ class TubeFabDialogBuilder:
         profile_manager: ProfileManager | None,
         units: UnitConfig,
         tube_manager: "TubeManager | None" = None,
+        notchers: "list[Notcher] | None" = None,
     ) -> None:
         self._inputs = inputs
+        self._notchers = list(notchers or [])
         self._profile_manager = profile_manager
         self._units = units
         self._tube_manager = tube_manager
@@ -77,6 +83,9 @@ class TubeFabDialogBuilder:
 
         # Template layout (for cope templates)
         self._build_template_layout_dropdown()
+
+        # Notcher setup sheets (for cope templates)
+        self._build_notcher_dropdown()
 
         # Direction selector
         self._build_direction_selector(analysis)
@@ -291,6 +300,22 @@ class TubeFabDialogBuilder:
         items = dropdown.listItems
         items.add("Flush with tube end", True, "")
         items.add("Setback from cut (reusable)", False, "")
+
+    def _build_notcher_dropdown(self) -> None:
+        """Create the notcher dropdown: add a setup sheet per cope for the chosen notcher."""
+        dropdown = self._inputs.addDropDownCommandInput(
+            NOTCHER_INPUT_ID,
+            "Notcher",
+            adsk.core.DropDownStyles.TextListDropDownStyle,
+        )
+        items = dropdown.listItems
+        items.add(NOTCHER_NONE, not self._notchers, "")
+        for index, notcher in enumerate(self._notchers):
+            items.add(notcher.name, index == 0, "")
+        dropdown.tooltip = (
+            "Adds a notcher setup sheet (wrap strip + settings) after each cope template, "
+            "or says why this notcher can't make the cut."
+        )
 
     def _build_direction_selector(self, analysis: "BodyAnalysisResult") -> None:
         """Create direction radio buttons from detected path direction."""

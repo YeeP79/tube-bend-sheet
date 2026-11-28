@@ -20,14 +20,16 @@ from ...storage import ProfileManager
 from ...storage.tubes import TubeManager
 from ...core import format_length
 from ...core.combined_output import generate_combined_document
+from ...models.notcher import Notcher
+from ...storage.notchers import NotcherLoadError, notchers_path, read_notchers
 
 from ..createBendSheet.bend_sheet_generator import BendSheetGenerator
 from ..createBendSheet.input_parser import InputParser
 
 from ..shared.body_selection import body_from_entity
 from .body_analyzer import analyze_body, BodyAnalysisResult
-from .fabrication import generate_tube_fabrication
-from .dialog_builder import TubeFabDialogBuilder
+from .fabrication import attach_notcher_sheets, generate_tube_fabrication
+from .dialog_builder import NOTCHER_INPUT_ID, TubeFabDialogBuilder
 
 app: adsk.core.Application = adsk.core.Application.get()
 ui: adsk.core.UserInterface = app.userInterface
@@ -55,15 +57,18 @@ _profile_manager: ProfileManager | None = None
 _tube_manager: TubeManager | None = None
 _dialog_builder: TubeFabDialogBuilder | None = None
 _analysis: BodyAnalysisResult | None = None
+_addin_path: str = ""
+_notchers: list[Notcher] = []
 
 
 def start() -> None:
     """Initialize and register the command."""
-    global _profile_manager, _tube_manager
+    global _profile_manager, _tube_manager, _addin_path
 
     addin_path = os.path.dirname(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     )
+    _addin_path = addin_path
     _profile_manager = ProfileManager(addin_path)
     _tube_manager = TubeManager(addin_path)
 
@@ -129,7 +134,7 @@ def stop() -> None:
 
 def command_created(args: adsk.core.CommandCreatedEventArgs) -> None:
     """Set up the command dialog when the command is created."""
-    global _dialog_builder, _analysis, local_handlers
+    global _dialog_builder, _analysis, _notchers, local_handlers
     local_handlers = []
 
     futil.log(f"{CMD_NAME} Command Created Event (v2 — coaxial merge)")
@@ -185,10 +190,11 @@ def command_created(args: adsk.core.CommandCreatedEventArgs) -> None:
         return
 
     _analysis = analysis
+    _notchers = _load_notchers()
 
     # Build dialog
     _dialog_builder = TubeFabDialogBuilder(
-        cmd.commandInputs, _profile_manager, units, _tube_manager,
+        cmd.commandInputs, _profile_manager, units, _tube_manager, _notchers,
     )
     _dialog_builder.build_all(analysis)
 
@@ -305,6 +311,7 @@ def command_execute(args: adsk.core.CommandEventArgs) -> None:
         )
         result = fabrication.result
         cope_pages = fabrication.cope_pages
+        notcher = _selected_notcher(inputs)
 
         if not result.success:
             error_msg = result.error
@@ -316,6 +323,12 @@ def command_execute(args: adsk.core.CommandEventArgs) -> None:
         if result.data is None:
             ui.messageBox("Internal error: No bend sheet data generated", "Error")
             return
+
+        notcher_sheet_count = 0
+        if notcher is not None:
+            notcher_sheet_count = attach_notcher_sheets(
+                cope_pages, _analysis, notcher, units, result.data.precision,
+            )
 
         # Generate combined HTML
         html = generate_combined_document(result.data, cope_pages)
@@ -345,6 +358,8 @@ def command_execute(args: adsk.core.CommandEventArgs) -> None:
         )
         if cope_count > 0:
             message += f"Cope Templates: {cope_count}\n"
+            if notcher is not None:
+                message += f"Notcher setup sheets ({notcher.name}): {notcher_sheet_count}\n"
             for page in cope_pages:
                 for note in page.notes:
                     message += f"  {page.end_label}: {note}\n"
@@ -380,6 +395,27 @@ def command_destroy(args: adsk.core.CommandEventArgs) -> None:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _load_notchers() -> list[Notcher]:
+    """The notcher profiles, or none (logged) when they cannot be read."""
+    try:
+        notchers, skipped = read_notchers(notchers_path(_addin_path))
+    except NotcherLoadError as e:
+        futil.log(f"{CMD_NAME}: notcher profiles not loaded: {e}")
+        return []
+    for message in skipped:
+        futil.log(f"{CMD_NAME}: {message}")
+    return notchers
+
+
+def _selected_notcher(inputs: adsk.core.CommandInputs) -> Notcher | None:
+    """The notcher chosen in the dialog, or None for wrap templates only."""
+    dropdown = adsk.core.DropDownCommandInput.cast(inputs.itemById(NOTCHER_INPUT_ID))
+    if not dropdown or not dropdown.selectedItem:
+        return None
+    name = dropdown.selectedItem.name
+    return next((n for n in _notchers if n.name == name), None)
 
 
 def _get_selected_body() -> adsk.fusion.BRepBody | None:

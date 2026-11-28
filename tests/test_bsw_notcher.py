@@ -167,3 +167,38 @@ class TestAvailableStraight:
 
     def test_strip_name(self) -> None:
         assert _strip_name('out/brace.svg', 'A') == 'out/brace-A.svg'
+
+
+class TestCommandAttachesSheets:
+    """The Tube Fabrication command's step: a sheet per cope page, from the same pipeline."""
+
+    def test_sheet_per_page(self) -> None:
+        from TubeFabrication.commands.tubeFabrication.body_analyzer import build_cope_pages
+        from TubeFabrication.commands.tubeFabrication.fabrication import attach_notcher_sheets
+        from TubeFabrication.models.units import UnitConfig
+        from TubeFabrication.storage.notchers import read_notchers
+
+        world = tee_world(receiver_od=1.75)
+        inches = UnitConfig.from_unit_name('in')
+        body = world.entities[0]
+        analysis = world.analyze(body, inches, object())
+        pages = build_cope_pages(analysis, inches)
+        (notcher,), _ = read_notchers(NOTCHERS)
+        assert attach_notcher_sheets(pages, analysis, notcher, inches, 16) == 1
+        (page,) = pages
+        (sheet,) = page.notcher_sheets
+        assert 'Brace - End B' in sheet and 'FACE SAW' in sheet
+
+    def test_no_receiver_size_no_sheet(self) -> None:
+        from TubeFabrication.commands.tubeFabrication.body_analyzer import build_cope_pages
+        from TubeFabrication.commands.tubeFabrication.fabrication import attach_notcher_sheets
+        from TubeFabrication.models.units import UnitConfig
+        from TubeFabrication.storage.notchers import read_notchers
+
+        world = tee_world(receiver_od=1.75)
+        inches = UnitConfig.from_unit_name('in')
+        analysis = world.analyze(world.entities[0], inches, object())
+        pages = build_cope_pages(analysis, inches)
+        pages[0].receiving = []
+        (notcher,), _ = read_notchers(NOTCHERS)
+        assert attach_notcher_sheets(pages, analysis, notcher, inches, 16) == 0
