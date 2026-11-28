@@ -7,21 +7,19 @@ are made in the caller's units.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 from bsw_contract import CallContext, JsonObject
 
-from ..core.notcher_setup import PassCheck, SetupCheck, check_pass
+from ..core.notcher_pages import check_cope_on_notcher
+from ..core.notcher_setup import PassCheck, SetupCheck
 from ..core.notcher_strip import notcher_card, notcher_sheet_svg
-from ..models.cope_data import CopePass, CopeResult
+from ..models.cope_data import CopeResult
 from ..models.notcher import Notcher
 from ..models.units import UnitConfig
 from ..storage.notchers import read_notchers
 from .output_files import output_path
 from .units import display_length, from_cm
-
-CM_PER_INCH = 2.54
 
 NOTCHER_PROPERTIES: JsonObject = {
     'notcher': {
@@ -62,15 +60,6 @@ def find_notcher(path: Path, key: str, ctx: CallContext) -> Notcher:
             return notcher
     known = ', '.join(f'{n.name} ({n.id})' for n in notchers) or 'none'
     raise ValueError(f'no notcher profile {key!r}; profiles: {known}')
-
-
-def _scaled_pass(cope_pass: CopePass, factor: float) -> CopePass:
-    return replace(
-        cope_pass,
-        plunge_depth=cope_pass.plunge_depth * factor,
-        holesaw_depth_required=cope_pass.holesaw_depth_required * factor,
-        axis_offset=cope_pass.axis_offset * factor,
-    )
 
 
 def _setup_json(setup: SetupCheck, units: UnitConfig, precision: int) -> JsonObject:
@@ -142,34 +131,28 @@ def notcher_report(
     Returns:
         The notcher's name, whether every pass can be cut, and per pass the check and card.
     """
-    factor = CM_PER_INCH * units.cm_to_unit  # inches -> display units
-    single = len(result.passes) == 1
     base = None if strip_file is None else output_path(strip_file, ctx.files_dir, '.svg')
+    checked = check_cope_on_notcher(
+        result, notcher, result_units=UnitConfig.from_unit_name('in'), units=units,
+        tube_od=tube_od_in, receiver_ods=receiver_ods_in, available_straight=available_straight_in,
+    )
     passes: list[JsonObject] = []
-    for index, cope_pass in enumerate(result.passes):
-        receiver_od = receiver_ods_in.get(cope_pass.receiver_name)
-        entry: JsonObject = {'receiver': cope_pass.receiver_name}
-        if receiver_od is None:
-            entry.update({'ok': False, 'problems': ['receiver size unknown for this pass'],
-                          'card': [], 'strip_svg_file': None})
+    for index, item in enumerate(checked):
+        entry: JsonObject = {'receiver': item.cope_pass.receiver_name}
+        if item.check is None:
+            entry.update({'ok': False, 'problems': [item.problem], 'card': [],
+                          'strip_svg_file': None})
             passes.append(entry)
             continue
-        shown = _scaled_pass(cope_pass, factor)
-        check = check_pass(
-            shown, notcher, units=units, tube_od=tube_od_in * factor,
-            receiver_od=receiver_od * factor,
-            z_profile=[z * factor for z in result.z_profile] if single else None,
-            available_straight=None if available_straight_in is None
-            else available_straight_in * factor,
-        )
-        entry.update(_check_json(check, units, precision))
-        entry['card'] = notcher_card(shown, check, notcher, units=units, precision=precision)
+        entry.update(_check_json(item.check, units, precision))
+        entry['card'] = notcher_card(item.cope_pass, item.check, notcher, units=units,
+                                     precision=precision)
         entry['strip_svg_file'] = None
         if base is not None:
             path = base if index == 0 else base.with_name(f'{base.stem}-p{index + 1}.svg')
             path.write_text(notcher_sheet_svg(
-                shown, check, notcher, tube_od_in=tube_od_in, title=title, units=units,
-                precision=precision,
+                item.cope_pass, item.check, notcher, tube_od_in=tube_od_in, title=title,
+                units=units, precision=precision,
             ), encoding='utf-8')
             ctx.log(f'notcher setup strip written to {path}')
             entry['strip_svg_file'] = str(path)
@@ -178,5 +161,5 @@ def notcher_report(
         'name': notcher.name,
         'ok': bool(passes) and all(p.get('ok') for p in passes),
         'passes': passes,
-        'straight_length_checked': single,
+        'straight_length_checked': len(result.passes) == 1,
     }

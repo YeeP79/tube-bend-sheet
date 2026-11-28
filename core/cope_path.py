@@ -174,3 +174,33 @@ def apply_end_length_adjustments(
         section = adjusted[idx]
         adjusted[idx] = replace(section, length=max(0.0, section.length + delta))
     return adjusted
+
+
+def straight_behind_cope(
+    straight_lengths: list[float],
+    has_bends: bool,
+    end_in_bend: bool,
+    path_end: Literal["start", "end"],
+    long_point_adjustment: float | None,
+) -> float | None:
+    """Straight tube from a coped end's long point back to the first bend's tangent.
+
+    What a notcher's jaws have to grip on behind the cut.
+
+    Args:
+        straight_lengths: The path's straight lengths, in path order (display units).
+        has_bends: Whether the tube has any bend.
+        end_in_bend: Whether this end finishes in a bend (no straight there).
+        path_end: Which end of the path.
+        long_point_adjustment: What the cope adds (+) or trims (-) at this end so the tube ends
+            at the long point; None when not determined.
+
+    Returns:
+        The length (never negative); None for a tube with no bends (the whole tube is straight).
+    """
+    if not has_bends:
+        return None
+    if end_in_bend or not straight_lengths:
+        return 0.0
+    straight = straight_lengths[0 if path_end == "start" else -1]
+    return max(0.0, straight + (long_point_adjustment or 0.0))

@@ -42,6 +42,7 @@ class CopePageData:
         notes: Extra lines printed on the template (e.g. cut-length change).
         end_letter: "A" (the bend sheet's START end) or "B"; "" if unknown.
         receiving: The receiving tubes the cope was computed for (display units).
+        notcher_sheets: Notcher setup sheets (SVG), one per pass, printed after the template.
         end_side: The ViewCube side the end lies on ("Right", "+X"), or None.
     """
     end_label: str
@@ -57,6 +58,7 @@ class CopePageData:
     end_letter: str = ""
     end_side: str | None = None
     receiving: list[ReceivingTube] = field(default_factory=list)
+    notcher_sheets: list[str] = field(default_factory=list)
 
 
 def generate_combined_document(
@@ -97,6 +99,7 @@ def generate_combined_document(
     cope_html_parts: list[str] = []
     for i, page in enumerate(cope_pages):
         cope_html_parts.append(_render_cope_page(page, is_first=(i == 0)))
+        cope_html_parts.extend(_render_notcher_sheet(svg) for svg in page.notcher_sheets)
 
     return content + "\n".join(cope_html_parts) + "\n" + closing
 
@@ -167,6 +170,18 @@ def _render_cope_page(page: CopePageData, *, is_first: bool = False) -> str:
     parts.append('</div>')
 
     return "\n".join(parts)
+
+
+def _render_notcher_sheet(svg: str) -> str:
+    """A notcher setup sheet as its own printed page, after its cope template."""
+    svg_clean = re.sub(r'<\?xml[^?]*\?>\s*', '', svg)
+    return "\n".join([
+        '<div class="cope-page notcher-page">',
+        '  <div class="cope-svg-container">',
+        f'    {svg_clean}',
+        '  </div>',
+        '</div>',
+    ])
 
 
 def _orientation_hint(svg_width_inches: float) -> str:

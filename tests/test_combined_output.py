@@ -238,3 +238,18 @@ class TestOrientationHintHelper:
     def test_boundary_landscape(self) -> None:
         hint = _orientation_hint(10.0)
         assert "landscape" in hint
+
+
+class TestNotcherSheets:
+    def test_each_sheet_follows_its_template_on_its_own_page(self) -> None:
+        page = _cope_page(end_label="End A")
+        page.notcher_sheets = ['<?xml version="1.0"?>\n<svg>NOTCHER ONE</svg>', "<svg>NOTCHER TWO</svg>"]
+        html = generate_combined_document(_minimal_bend_sheet_data(), [page, _cope_page(end_label="End B")])
+        one, two, end_b = html.index("NOTCHER ONE"), html.index("NOTCHER TWO"), html.index("End B")
+        assert one < two < end_b
+        assert html.count('class="cope-page notcher-page"') == 2
+        assert "<?xml" not in html
+
+    def test_no_sheets_no_extra_pages(self) -> None:
+        html = generate_combined_document(_minimal_bend_sheet_data(), [_cope_page()])
+        assert "notcher-page" not in html
