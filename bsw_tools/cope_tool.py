@@ -37,7 +37,11 @@ DESCRIPTION = (
     "/ C shallow receiver), depth from the long point, warnings, and optionally the printable 1:1 "
     "wrap template (.svg). Geometry as vectors in any frame: tube_direction points along the tube "
     "INTO the joint; each receiver has an OD and its axis; reference is the back-of-bend direction "
-    "(the REF line), omitted for a straight tube. Same calculation as the add-in."
+    "(the REF line), omitted for a straight tube. Give tube_point (on the coped tube's "
+    "centerline, e.g. its modeled end) and each receiver's origin (a point on its centerline) "
+    "to place them: offset (non-crossing) joints are then exact and the result has the long "
+    "point's position. Without positions every centerline is taken to cross at the joint. "
+    "Same calculation as the add-in."
 )
 
 INPUT_SCHEMA: JsonObject = {
@@ -54,6 +58,12 @@ INPUT_SCHEMA: JsonObject = {
             **VECTOR_SCHEMA,
             'description': 'Back of the nearest bend (the REF line). Omit for a straight tube.',
         },
+        'tube_point': {
+            **VECTOR_SCHEMA,
+            'description': "A point on the coped tube's centerline (e.g. its modeled end). With "
+            "every receiver's origin, places the tubes: exact for offset joints, and long_point "
+            'says where the tube must end.',
+        },
         'receivers': {
             'type': 'array',
             'minItems': 1,
@@ -62,6 +72,7 @@ INPUT_SCHEMA: JsonObject = {
                 'properties': {
                     'od': {'type': 'number', 'exclusiveMinimum': 0},
                     'axis': VECTOR_SCHEMA,
+                    'origin': {**VECTOR_SCHEMA, 'description': 'A point on its centerline.'},
                     'name': {'type': 'string'},
                 },
                 'required': ['od', 'axis'],
@@ -111,6 +122,10 @@ def _inches_per_unit(units: UnitConfig) -> float:
     return 1.0 / (CM_PER_INCH * units.cm_to_unit)
 
 
+def _scaled(point: Vector3D, factor: float) -> Vector3D:
+    return (point[0] * factor, point[1] * factor, point[2] * factor)
+
+
 def _receivers(raw: object, to_inches: float) -> list[ReceivingTube]:
     if not isinstance(raw, list) or not raw:
         raise ValueError('receivers must be a non-empty list')
@@ -119,10 +134,14 @@ def _receivers(raw: object, to_inches: float) -> list[ReceivingTube]:
         if not isinstance(item, dict):
             raise ValueError(f'receiver {index + 1} must be an object')
         name = item.get('name')
+        origin = item.get('origin')
         receivers.append(ReceivingTube(
             vector=vector(item.get('axis'), f'receiver {index + 1} axis'),
             od=number(item.get('od'), f'receiver {index + 1} od') * to_inches,
             name=name if isinstance(name, str) and name else f'Receiver {index + 1}',
+            origin=None if origin is None else _scaled(
+                vector(origin, f'receiver {index + 1} origin'), to_inches
+            ),
         ))
     return receivers
 
@@ -153,6 +172,7 @@ def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObje
             'holesaw_warning': item.holesaw_warning,
             'pass_through': item.is_pass_through,
             'dominant': item.dominant,
+            'axis_offset': length(item.axis_offset),
         }
 
     return {
@@ -162,6 +182,8 @@ def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObje
         'multi_pass': result.is_multi_pass,
         'passes': [cope_pass(item) for item in result.passes],
         'cope_depth': length(cope_depth(result.z_profile)),
+        'long_point': None if result.long_point is None else length(result.long_point),
+        'overhang_degrees': len(result.overhang_degrees),
         'apex_deg_from_ref': apex_angle(result.z_profile),
         'has_bend_reference': result.has_bend_reference,
         'reference_description': result.reference_description,
@@ -184,12 +206,15 @@ def make_cope_tool() -> Tool:
         od_in = number(args.get('tube_od'), 'tube_od') * to_inches
         reference_raw = args.get('reference')
         reference = None if reference_raw is None else vector(reference_raw, 'reference')
+        point_raw = args.get('tube_point')
+        tube_point = None if point_raw is None else _scaled(vector(point_raw, 'tube_point'), to_inches)
         result = calculate_cope(
             v1=vector(args.get('tube_direction'), 'tube_direction'),
             od1=od_in,
             receiving_tubes=_receivers(args.get('receivers'), to_inches),
             reference_vector=reference,
             unit_label=TEMPLATE_UNIT,
+            tube_point=tube_point,
         )
         summary = summarize(result, units, precision)
         summary['svg_file'] = None

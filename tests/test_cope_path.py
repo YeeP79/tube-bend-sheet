@@ -8,7 +8,6 @@ from core.cope_path import (
     _compute_extrados,
     apply_end_length_adjustments,
     compute_end_reference,
-    compute_long_point_adjustment,
 )
 from models.bend_data import BendData, StraightSection
 
@@ -275,100 +274,6 @@ class TestSymmetricFrameExtrados:
         # Mirror across the YZ plane maps x → -x
         sx, sy, sz = start.extrados_direction
         assert end.extrados_direction == pytest.approx((-sx, sy, sz), abs=1e-9)
-
-
-class TestComputeLongPointAdjustment:
-    """Cut-length correction so the tube ends at the cope's long point."""
-
-    def test_end_already_at_long_point_needs_nothing(self) -> None:
-        # Tube runs along -X toward a receiver on the Z axis through origin;
-        # long point 1.5 before the crossing, modelled end exactly there.
-        adj = compute_long_point_adjustment(
-            (1.5, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 5.0), (0.0, 0.0, 1.0), 1.5, 0.875,
-        )
-        assert adj == pytest.approx(0.0, abs=1e-12)
-
-    def test_end_at_crossing_is_trimmed(self) -> None:
-        adj = compute_long_point_adjustment(
-            (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 1.5, 0.875,
-        )
-        assert adj == pytest.approx(-1.5)
-
-    def test_short_end_is_extended(self) -> None:
-        # Modelled end stops 4 before the crossing; long point is 1.5 before
-        adj = compute_long_point_adjustment(
-            (4.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 1.5, 0.875,
-        )
-        assert adj == pytest.approx(2.5)
-
-    def test_receiver_axis_sign_irrelevant(self) -> None:
-        args = ((3.0, 1.0, 0.0), (-1.0, -1.0, 0.0), (0.0, 0.0, 0.0))
-        plus = compute_long_point_adjustment(*args, (1.0, 0.0, 0.0), 1.0, 0.875)
-        minus = compute_long_point_adjustment(*args, (-1.0, 0.0, 0.0), 1.0, 0.875)
-        assert plus == pytest.approx(minus)
-
-    def test_angled_tube(self) -> None:
-        # 45° leg ending exactly at the crossing: adjustment is -z_min
-        s = 1.0 / math.sqrt(2.0)
-        adj = compute_long_point_adjustment(
-            (0.0, 0.0, 0.0), (-s, -s, 0.0), (7.0, 0.0, 0.0), (1.0, 0.0, 0.0), 1.26, 0.875,
-        )
-        assert adj == pytest.approx(-1.26)
-
-    def test_skewed_axes_return_none(self) -> None:
-        adj = compute_long_point_adjustment(
-            (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.5, 0.0), (0.0, 0.0, 1.0), 1.5, 0.875,
-        )
-        assert adj is None
-
-    def test_parallel_axes_return_none(self) -> None:
-        adj = compute_long_point_adjustment(
-            (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), 1.5, 0.875,
-        )
-        assert adj is None
-
-    def test_zero_vectors_return_none(self) -> None:
-        assert compute_long_point_adjustment(
-            (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 1.5, 0.875,
-        ) is None
-        assert compute_long_point_adjustment(
-            (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.5, 0.875,
-        ) is None
-
-    def test_matches_raycast_long_point(self) -> None:
-        """End-to-end: formula z_min + adjustment lands on the true long point."""
-        from core.cope_math import calculate_cope
-        from models.cope_data import ReceivingTube
-
-        a = math.radians(43.1)
-        v1 = (-math.cos(a), -math.sin(a), 0.0)
-        ref = (-math.sin(a), math.cos(a), 0.0)
-        r1, r2 = 0.875, 1.5
-        z = calculate_cope(v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 2 * r2)], ref).z_profile
-        # Modelled end 2.0 short of the axle centerline along the leg
-        end = (-2.0 * v1[0], -2.0 * v1[1], 0.0)
-        adj = compute_long_point_adjustment(end, v1, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), min(z), r1)
-        assert adj is not None
-        # Longest OD line touches the axle exactly at the adjusted end:
-        # march each surface line from the adjusted end plane to the axle
-        k = (0.0, 0.0, 1.0)
-        tips: list[float] = []
-        for deg in range(0, 360, 5):
-            c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-            base = [end[i] + adj * v1[i] + r1 * (c * ref[i] + s_ * k[i]) for i in range(3)]
-            lo, hi = -10.0, 10.0
-            for _ in range(80):
-                mid = (lo + hi) / 2.0
-                p = [base[i] + mid * v1[i] for i in range(3)]
-                if p[1] ** 2 + p[2] ** 2 <= r2 * r2:
-                    hi = mid
-                else:
-                    lo = mid
-            tips.append(hi)
-        # Long point (last line to reach the axle) meets it exactly at the
-        # adjusted end plane; the heel meets it 1.870" sooner.
-        assert max(tips) == pytest.approx(0.0, abs=1e-6)
-        assert min(tips) == pytest.approx(-1.870, abs=1e-3)
 
 
 class TestApplyEndLengthAdjustments:

@@ -388,6 +388,41 @@ class TestBody:
         assert unadjusted['cut_length']['value'] == pytest.approx(30.0, abs=1e-3)
         assert unadjusted['cope_ends'] == []
 
+    def test_offset_joint_runs_to_the_exact_long_point(self, profiles: Path, ctx: StubContext):
+        """Centerlines 0.6 apart: the tube is cut where its surface first meets the rail."""
+        body = Body('Brace', 'tok-brace')
+        rail = receiver('Rail', (0.0, 1.0, 0.0), 2.5, (30.0, 0.0, 0.6))
+        world = World(entities=[body], paths={'tok-brace': straight_path(30.0)},
+                      receivers={'tok-brace': ([], [rail])})
+        world.select(body)
+        tool = make_bend_sheet_selection_tool(profiles, world.access())
+        die = {'tube_od': 1.75, 'clr': 5.5, 'offset': 0.709, 'min_grip': 3.75}
+        result: Any = tool.handler({'die': die}, ctx)
+        # Brute force over the brace's wall (radius 0.875, line heights h = 0.875 sin(a)): a line
+        # touches the rail (axis along Y at height 0.6, radius 1.25) when |h - 0.6| <= 1.25, first
+        # at x = 30 - sqrt(1.25^2 - (h - 0.6)^2). The tube must reach the farthest contact: the
+        # line that just grazes the rail's underside (h = -0.65) touches directly below its axis.
+        heights = [0.875 * math.sin(math.radians(k / 100)) for k in range(36000)] + [-0.65]
+        reach = max(30.0 - math.sqrt(1.25**2 - (h - 0.6) ** 2) for h in heights if abs(h - 0.6) <= 1.25)
+        assert reach == pytest.approx(30.0)
+        assert result['cut_length']['value'] == pytest.approx(reach, abs=1e-3)
+        (end,) = result['cope_ends']
+        assert end['length_adjustment']['value'] == pytest.approx(reach - 30.0, abs=1e-3)
+
+    def test_a_model_coped_in_the_wrong_place_is_flagged(self, profiles: Path, ctx: StubContext):
+        body = Body('Brace', 'tok-brace')
+        path = straight_path(30.0)
+        path.end_is_coped = True  # coped in the model, but running to the rail's centerline
+        world = World(
+            entities=[body], paths={'tok-brace': path},
+            receivers={'tok-brace': ([], [receiver('Rail', (0.0, 1.0, 0.0), 2.5, (30.0, 0.0, 0.0))])},
+        )
+        world.select(body)
+        tool = make_bend_sheet_selection_tool(profiles, world.access())
+        die = {'tube_od': 1.75, 'clr': 5.5, 'offset': 0.709, 'min_grip': 3.75}
+        (end,) = tool.handler({'die': die}, ctx)['cope_ends']  # type: ignore[index]  # JSON
+        assert any("the model's cope does not fit this joint" in note for note in end['notes'])
+
     def test_wrong_tube_od_is_flagged(self, profiles: Path, ctx: StubContext):
         body = Body('Big tube', 'tok-big')
         world = World(entities=[body], paths={'tok-big': straight_path(30.0, od=2.0)})

@@ -103,8 +103,7 @@ OD_FILTER_TOLERANCE_CM: float = 0.01
 # (line-to-line, line-to-arc, arc-to-arc endpoint coincidence).
 SKETCH_ENDPOINT_TOLERANCE_CM: float = 0.05
 
-# Maximum offset between the incoming and receiving tube centerlines, as a
-# ratio of the incoming tube's OD radius, for the cope-end length correction.
-# The saddle formula assumes the centerlines intersect; beyond this offset the
-# long-point position is not trustworthy and the cut length is left alone.
-COPE_AXIS_SKEW_RATIO: float = 0.1
+# A receiver whose centerline misses the incoming tube's by more than this
+# fraction of the incoming OD gets an offset-joint warning (0.001 x 1.75" OD
+# = 0.002"): below that the joint is a crossing for any notcher setup.
+AXIS_OFFSET_REPORT_RATIO: float = 0.001

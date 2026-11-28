@@ -31,8 +31,12 @@ from ...core.tolerances import (
     MIN_BEND_ANGLE_DEG,
     MAX_RECEIVING_OD_RATIO,
 )
+from ...core.body_path import axis_extremes
 from ...core.geometry import normalize, point_to_line_distance
 from ...lib import fusionAddInUtils as futil
+
+_STROKE_TOLERANCE_CM: float = 1e-4
+"""Chord tolerance for edge strokes (0.00004"): far below any shop measurement."""
 
 if TYPE_CHECKING:
     pass
@@ -976,8 +980,10 @@ def _extract_cylinder_segment_from_faces(
         dz = end_center[2] - start_center[2]
         length = math.sqrt(dx * dx + dy * dy + dz * dz)
     else:
-        largest = max(faces, key=lambda f: f.area)
-        length = _get_cylinder_length_bbox(largest)
+        # One circle edge (a coped end): measure to the far end of the real
+        # boundary, i.e. the model's long point.
+        extremes = _axis_both_extremes(faces)
+        length = 0.0 if extremes is None else math.sqrt(_dist_sq(*extremes))
 
     return BodyFaceSegment(
         face_type="straight",
@@ -988,25 +994,6 @@ def _extract_cylinder_segment_from_faces(
         end_center=end_center,
         non_circle_edges=non_circle_edges,
     )
-
-
-def _get_cylinder_length_bbox(face: adsk.fusion.BRepFace) -> float:
-    """Calculate cylinder length by projecting bounding box onto axis."""
-    axis = face.geometry.axis
-    origin = face.geometry.origin
-    bbox = face.boundingBox
-
-    projections: list[float] = []
-    for x in (bbox.minPoint.x, bbox.maxPoint.x):
-        for y in (bbox.minPoint.y, bbox.maxPoint.y):
-            for z in (bbox.minPoint.z, bbox.maxPoint.z):
-                dx = x - origin.x
-                dy = y - origin.y
-                dz = z - origin.z
-                proj = dx * axis.x + dy * axis.y + dz * axis.z
-                projections.append(proj)
-
-    return abs(max(projections) - min(projections))
 
 
 def _extract_torus_segment(face: adsk.fusion.BRepFace) -> BodyFaceSegment:
@@ -1198,13 +1185,13 @@ def _axis_extreme_point(
 ) -> Point3D | None:
     """Find the centerline point at the axial extreme of cylinder faces.
 
-    Projects bounding box corners onto the cylinder axis to find the
-    two extreme center points along the axis, then returns the one
-    that is farthest from (away=True) or nearest to (away=False)
-    the reference point.
+    Takes the two axial extremes of the faces' real boundary
+    (_axis_both_extremes) and returns the one farthest from (away=True) or
+    nearest to (away=False) the reference point.
 
     This is critical for coped ends where the cope profile replaces
-    the circle edge, leaving no circle center at the tube endpoint.
+    the circle edge, leaving no circle center at the tube endpoint: the
+    extreme is the model's long point.
 
     Args:
         faces: One or more coaxial cylinder faces.
@@ -1214,54 +1201,12 @@ def _axis_extreme_point(
     Returns:
         The extreme center point, or None if no cylinder face found.
     """
-    # Find a cylinder face for axis info
-    cyl_face: adsk.fusion.BRepFace | None = None
-    for f in faces:
-        if f.geometry.surfaceType == 1:  # Cylinder
-            cyl_face = f
-            break
-    if cyl_face is None:
+    extremes = _axis_both_extremes(faces)
+    if extremes is None:
         return None
-
-    cyl = cyl_face.geometry
-    axis: Vector3D = (cyl.axis.x, cyl.axis.y, cyl.axis.z)
-    origin: Point3D = (cyl.origin.x, cyl.origin.y, cyl.origin.z)
-
-    # Project all bounding box corners from all faces onto the axis
-    projections: list[float] = []
-    for f in faces:
-        if f.geometry.surfaceType != 1:
-            continue
-        bbox = f.boundingBox
-        for x in (bbox.minPoint.x, bbox.maxPoint.x):
-            for y in (bbox.minPoint.y, bbox.maxPoint.y):
-                for z in (bbox.minPoint.z, bbox.maxPoint.z):
-                    dx = x - origin[0]
-                    dy = y - origin[1]
-                    dz = z - origin[2]
-                    proj = dx * axis[0] + dy * axis[1] + dz * axis[2]
-                    projections.append(proj)
-
-    if not projections:
-        return None
-
-    min_proj = min(projections)
-    max_proj = max(projections)
-
-    center_min: Point3D = (
-        origin[0] + min_proj * axis[0],
-        origin[1] + min_proj * axis[1],
-        origin[2] + min_proj * axis[2],
-    )
-    center_max: Point3D = (
-        origin[0] + max_proj * axis[0],
-        origin[1] + max_proj * axis[1],
-        origin[2] + max_proj * axis[2],
-    )
-
+    center_min, center_max = extremes
     dist_min = _dist_sq(center_min, reference)
     dist_max = _dist_sq(center_max, reference)
-
     if away:
         return center_max if dist_max > dist_min else center_min
     return center_min if dist_min < dist_max else center_max
@@ -1318,9 +1263,9 @@ def _axis_both_extremes(
 ) -> tuple[Point3D, Point3D] | None:
     """Return both axial extreme center points of cylinder faces.
 
-    Projects bounding box corners onto the cylinder axis to find the
-    min and max projections, then returns the corresponding center
-    points on the axis.
+    Measured on the faces' real boundary (their edges), not their bounding
+    box: a box is aligned with the design axes, so on a slanted tube its
+    corners project past the tube's ends (a 60 degree leg read 1.3" long).
     """
     cyl_face: adsk.fusion.BRepFace | None = None
     for f in faces:
@@ -1333,39 +1278,26 @@ def _axis_both_extremes(
     cyl = cyl_face.geometry
     axis: Vector3D = (cyl.axis.x, cyl.axis.y, cyl.axis.z)
     origin: Point3D = (cyl.origin.x, cyl.origin.y, cyl.origin.z)
+    points = [p for f in faces if f.geometry.surfaceType == 1 for p in _boundary_points(f)]
+    return axis_extremes(points, origin, axis)
 
-    projections: list[float] = []
-    for f in faces:
-        if f.geometry.surfaceType != 1:
+
+def _boundary_points(face: adsk.fusion.BRepFace) -> list[Point3D]:
+    """Points along every edge of a face (cm), to within _STROKE_TOLERANCE_CM.
+
+    A cylinder face's position along its axis is extreme on its boundary, so
+    these points give its true axial extent, cope edges included.
+    """
+    points: list[Point3D] = []
+    for i in range(face.edges.count):
+        evaluator = face.edges.item(i).evaluator
+        ok, start, end = evaluator.getParameterExtents()
+        if not ok:
             continue
-        bbox = f.boundingBox
-        for x in (bbox.minPoint.x, bbox.maxPoint.x):
-            for y in (bbox.minPoint.y, bbox.maxPoint.y):
-                for z in (bbox.minPoint.z, bbox.maxPoint.z):
-                    dx = x - origin[0]
-                    dy = y - origin[1]
-                    dz = z - origin[2]
-                    proj = dx * axis[0] + dy * axis[1] + dz * axis[2]
-                    projections.append(proj)
-
-    if not projections:
-        return None
-
-    min_proj = min(projections)
-    max_proj = max(projections)
-
-    center_min: Point3D = (
-        origin[0] + min_proj * axis[0],
-        origin[1] + min_proj * axis[1],
-        origin[2] + min_proj * axis[2],
-    )
-    center_max: Point3D = (
-        origin[0] + max_proj * axis[0],
-        origin[1] + max_proj * axis[1],
-        origin[2] + max_proj * axis[2],
-    )
-
-    return center_min, center_max
+        ok, strokes = evaluator.getStrokes(start, end, _STROKE_TOLERANCE_CM)
+        if ok:
+            points.extend((p.x, p.y, p.z) for p in strokes)
+    return points
 
 
 def _farther_center(

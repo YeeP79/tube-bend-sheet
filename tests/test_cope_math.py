@@ -15,6 +15,7 @@ from core.cope_math import (
     _compute_receiver_peak_depth,
     _compute_rotation_mark,
     _compute_z_profile,
+    _ReceiverGeometry,
     _detect_lobes,
     _match_lobe_to_receiver,
     calculate_cope,
@@ -784,6 +785,23 @@ class TestArbitraryPerpendicular:
         assert abs(magnitude(perp) - 1.0) < 1e-9
 
 
+def _crossing_profile(
+    tubes: list[ReceivingTube], inclinations: list[float], azimuths: list[float], r1: float,
+) -> tuple[list[float], list[int]]:
+    """The profile for receivers whose centerlines cross the incoming one at the datum.
+
+    Incoming tube along +z with REF along +x; each receiver is inclined by its
+    angle to the tube, its axis leaning toward its azimuth (degrees about +z).
+    """
+    geometry = []
+    for rt, alpha, azimuth in zip(tubes, inclinations, azimuths, strict=True):
+        a, z = math.radians(alpha), math.radians(azimuth)
+        axis = (math.sin(a) * math.cos(z), math.sin(a) * math.sin(z), math.cos(a))
+        geometry.append(_ReceiverGeometry(axis, rt.od / 2.0, (0.0, 0.0, 0.0), 0.0))
+    profile = _compute_z_profile((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), r1, geometry)
+    return profile.z, profile.owner
+
+
 # ---------------------------------------------------------------------------
 # _compute_z_profile tests
 # ---------------------------------------------------------------------------
@@ -796,7 +814,7 @@ class TestComputeZProfile:
         z(0) = R2 = 1.0, z(90) = sqrt(R2²-R1²) ≈ 0.866."""
         # R1=0.5 (od1=1.0), R2=1.0 (od=2.0), alpha=90°
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z, _ = _compute_z_profile([rt], [90.0], [0.0], r1=0.5)
+        z, _ = _crossing_profile([rt], [90.0], [0.0], r1=0.5)
         assert len(z) == 360
         # z(0) = sqrt(R2²) = R2 = 1.0
         assert abs(z[0] - 1.0) < 0.01
@@ -818,7 +836,7 @@ class TestComputeZProfile:
         # z = R·|cos(phi)| / 1 = R·|cos(phi)|
         # So z(0) = R = 1.0, z(90) = 0, z(180) = R = 1.0
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z, _ = _compute_z_profile([rt], [90.0], [0.0], r1=1.0)
+        z, _ = _crossing_profile([rt], [90.0], [0.0], r1=1.0)
         assert len(z) == 360
         assert abs(z[0] - 1.0) < 0.01
         assert abs(z[90] - 0.0) < 0.01
@@ -829,8 +847,8 @@ class TestComputeZProfile:
         """When R1 << R2, angled peak is larger than perpendicular peak."""
         # R1=0.25 (od1=0.5), R2=1.0 (od=2.0)
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z_perp, _ = _compute_z_profile([rt], [90.0], [0.0], r1=0.25)
-        z_angled, _ = _compute_z_profile([rt], [45.0], [0.0], r1=0.25)
+        z_perp, _ = _crossing_profile([rt], [90.0], [0.0], r1=0.25)
+        z_angled, _ = _crossing_profile([rt], [45.0], [0.0], r1=0.25)
         # Small R1 relative to R2: exact ≈ simplified, angled peak is larger
         assert max(z_angled) > max(z_perp)
 
@@ -841,8 +859,8 @@ class TestComputeZProfile:
         # Back (phi=180): z = [sqrt(1-0) + cos(45°)] / sin(45°) ≈ 2.4142
         # vs perpendicular same-OD: z(0) = R·|cos(0)| = 1.0
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z_perp, _ = _compute_z_profile([rt], [90.0], [0.0], r1=1.0)
-        z_angled, _ = _compute_z_profile([rt], [45.0], [0.0], r1=1.0)
+        z_perp, _ = _crossing_profile([rt], [90.0], [0.0], r1=1.0)
+        z_angled, _ = _crossing_profile([rt], [45.0], [0.0], r1=1.0)
         # Front peak (phi=0, at azimuth offset) is smaller than perpendicular
         assert z_angled[0] < z_perp[0]
         # Verify the front peak value: R·tan(alpha/2) = tan(22.5°) ≈ 0.4142
@@ -854,8 +872,8 @@ class TestComputeZProfile:
         """Multi-receiver profile is the max of individual profiles."""
         rt1 = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
         rt2 = ReceivingTube(vector=(0.0, -1.0, 0.0), od=2.0)
-        z_single, _ = _compute_z_profile([rt1], [90.0], [0.0], r1=0.5)
-        z_multi, _ = _compute_z_profile([rt1, rt2], [90.0, 90.0], [0.0, 180.0], r1=0.5)
+        z_single, _ = _crossing_profile([rt1], [90.0], [0.0], r1=0.5)
+        z_multi, _ = _crossing_profile([rt1, rt2], [90.0, 90.0], [0.0, 180.0], r1=0.5)
         # Multi should be >= single at every point
         for i in range(360):
             assert z_multi[i] >= z_single[i] - 1e-10
@@ -863,14 +881,14 @@ class TestComputeZProfile:
     def test_all_non_negative(self):
         """Profile values should never be negative."""
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z, _ = _compute_z_profile([rt], [90.0], [45.0], r1=0.5)
+        z, _ = _crossing_profile([rt], [90.0], [45.0], r1=0.5)
         assert all(v >= 0.0 for v in z)
 
     def test_rotation_offset_shifts_peak(self):
         """Azimuth offset should shift the peak position."""
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z0, _ = _compute_z_profile([rt], [90.0], [0.0], r1=0.5)
-        z90, _ = _compute_z_profile([rt], [90.0], [90.0], r1=0.5)
+        z0, _ = _crossing_profile([rt], [90.0], [0.0], r1=0.5)
+        z90, _ = _crossing_profile([rt], [90.0], [90.0], r1=0.5)
         apex0 = z0.index(max(z0))
         apex90 = z90.index(max(z90))
         # Apex should shift by ~90 degrees
@@ -882,7 +900,7 @@ class TestComputeZProfile:
     def test_nearly_parallel_skipped(self):
         """Very small inclination angle (near-parallel) → sin ≈ 0, skipped by _compute_z_profile guard."""
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z, _ = _compute_z_profile([rt], [0.001], [0.0], r1=0.5)
+        z, _ = _crossing_profile([rt], [0.001], [0.0], r1=0.5)
         # sin(0.001°) ≈ 1.7e-5 which is above 1e-10 threshold,
         # but calculate_cope() now filters these out before they reach
         # _compute_z_profile.  This test confirms the low-level guard still
@@ -902,7 +920,7 @@ class TestExactFormulaAccuracy:
         # Exact z(0) = [sqrt(1 - 0) - 0.001·0·1] / 1 = 1.0
         # Simplified z(0) = R2/sin(90°) = 1.0
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
-        z, _ = _compute_z_profile([rt], [90.0], [0.0], r1=0.001)
+        z, _ = _crossing_profile([rt], [90.0], [0.0], r1=0.001)
         assert abs(z[0] - 1.0) < 0.01
 
     def test_exact_same_od_45deg(self):
@@ -915,7 +933,7 @@ class TestExactFormulaAccuracy:
         r = 0.875
         expected = r * math.tan(math.radians(22.5))
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=1.75)
-        z, _ = _compute_z_profile([rt], [45.0], [0.0], r1=r)
+        z, _ = _crossing_profile([rt], [45.0], [0.0], r1=r)
         assert abs(z[0] - expected) < 0.01
 
     def test_exact_same_od_60deg(self):
@@ -924,7 +942,7 @@ class TestExactFormulaAccuracy:
         r = 0.875
         expected = r * math.tan(math.radians(30.0))
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=1.75)
-        z, _ = _compute_z_profile([rt], [60.0], [0.0], r1=r)
+        z, _ = _crossing_profile([rt], [60.0], [0.0], r1=r)
         assert abs(z[0] - expected) < 0.01
 
     def test_exact_small_tube_large_receiver(self):
@@ -935,29 +953,36 @@ class TestExactFormulaAccuracy:
         #            = [2.0 - 0.05] / 0.866 ≈ 2.252
         # Close but not identical due to the R1·cos(α) term
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=4.0)
-        z, _ = _compute_z_profile([rt], [60.0], [0.0], r1=0.1)
+        z, _ = _crossing_profile([rt], [60.0], [0.0], r1=0.1)
         simplified = 2.0 / math.sin(math.radians(60.0))
         # Within 5% when R1 is small relative to R2
         assert abs(z[0] - simplified) / simplified < 0.05
 
     def test_negative_discriminant_handled(self):
-        """When R1 > R2, some azimuths produce no intersection (z stays 0)."""
-        # R1=2.0 (big incoming tube), R2=0.5 (small receiver)
-        # At azimuth where R1·sin(phi) > R2, discriminant < 0 → z stays 0
+        """When R1 > R2 the tube runs past the small receiver at most azimuths.
+
+        Nothing is cut there: those degrees are overhang, trimmed square at the
+        long point (the shallowest depth the receiver reaches), not invented.
+        """
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=1.0)  # R2=0.5
-        z, _ = _compute_z_profile([rt], [90.0], [0.0], r1=2.0)
-        # At azimuth 90°: discriminant = 0.25 - 4·1 < 0, so z[90]=0
-        assert z[90] == 0.0
-        # Cope should only cover a small angular range (arcsin(R2/R1) on each side)
-        max_angle = math.degrees(math.asin(0.5 / 2.0))  # ~14.5°
-        # z should be 0 well outside the intersection range
-        assert z[int(max_angle) + 5] == 0.0
+        geometry = [_ReceiverGeometry((1.0, 0.0, 0.0), 0.5, (0.0, 0.0, 0.0), 0.0)]  # azimuth 0
+        profile = _compute_z_profile((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), 2.0, geometry)
+        z, _ = _crossing_profile([rt], [90.0], [0.0], r1=2.0)
+        assert z == pytest.approx(profile.z, abs=1e-12)
+        long_point = min(z)
+        # The receiver touches only within arcsin(R2/R1) of 0 and 180 degrees
+        max_angle = math.degrees(math.asin(0.5 / 2.0))  # ~14.5 deg
+        assert 90 in profile.overhang
+        assert z[90] == long_point
+        assert z[int(max_angle) + 5] == long_point
+        assert 0 not in profile.overhang and 180 not in profile.overhang
+        assert profile.owner[90] == -1
 
     def test_profile_wider_for_small_incoming(self):
         """R1 < R2 → cope wraps beyond ±90° (no negative discriminant)."""
         # R1=0.5, R2=2.0 → R1·sin(phi) ≤ R1 < R2 always → full 360° has valid discriminant
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=4.0)  # R2=2.0
-        z, _ = _compute_z_profile([rt], [90.0], [0.0], r1=0.5)
+        z, _ = _crossing_profile([rt], [90.0], [0.0], r1=0.5)
         # At azimuth 90°: z = [sqrt(4 - 0.25) - 0.5·0·0] / 1 = sqrt(3.75) ≈ 1.936
         # Should be non-zero at 90° and 270°
         assert z[90] > 0
@@ -1289,7 +1314,7 @@ class TestZOwnerTracking:
     def test_single_receiver_all_owned(self):
         """Single receiver: all non-zero degrees should be owned by receiver 0."""
         rt = ReceivingTube(vector=(0.0, 1.0, 0.0), od=1.75)
-        z, z_owner = _compute_z_profile([rt], [90.0], [0.0], r1=0.875)
+        z, z_owner = _crossing_profile([rt], [90.0], [0.0], r1=0.875)
         for i in range(360):
             if z[i] > 0:
                 assert z_owner[i] == 0
@@ -1298,7 +1323,7 @@ class TestZOwnerTracking:
         """Two same-angle receivers on opposite sides: each should own near their azimuth."""
         rt1 = ReceivingTube(vector=(0.0, 1.0, 0.0), od=2.0)
         rt2 = ReceivingTube(vector=(0.0, -1.0, 0.0), od=2.0)
-        z, z_owner = _compute_z_profile([rt1, rt2], [90.0, 90.0], [0.0, 180.0], r1=0.5)
+        z, z_owner = _crossing_profile([rt1, rt2], [90.0, 90.0], [0.0, 180.0], r1=0.5)
         # Both contribute equally, but receiver 0 wins ties (strict >)
         assert z_owner[0] == 0  # At receiver 1's azimuth
         assert z_owner[180] == 0  # Tie: both produce same z, receiver 0 wins
@@ -1308,8 +1333,7 @@ class TestZOwnerTracking:
         rt_steep = ReceivingTube(vector=(0.0, 1.0, 0.0), od=1.75, name="steep")
         rt_shallow = ReceivingTube(vector=(0.0, 0.3, 0.0), od=1.75, name="shallow")
         # rt_shallow has inclination ~17° (very shallow), producing much taller z values
-        z, z_owner = _compute_z_profile(
-            [rt_steep, rt_shallow], [90.0, 17.5], [0.0, 0.0], r1=0.875,
+        z, z_owner = _crossing_profile([rt_steep, rt_shallow], [90.0, 17.5], [0.0, 0.0], r1=0.875,
         )
         # The z-profile maximum should be owned by the shallow receiver (index 1)
         peak_idx = max(range(360), key=lambda i: z[i])
@@ -1505,3 +1529,177 @@ class TestReceiverAxisSignInvariance:
             z = calculate_cope(v1, 1.75, [ReceivingTube(axle, 3.0)], ref).z_profile
             assert max(range(360), key=z.__getitem__) == 180
             assert min(range(360), key=z.__getitem__) == 0
+
+
+# ---------------------------------------------------------------------------
+# Offset (non-crossing) joints and the long point
+# ---------------------------------------------------------------------------
+
+
+def _ray_march(
+    v1: tuple[float, float, float], ref: tuple[float, float, float], r1: float,
+    tube_point: tuple[float, float, float], axis: tuple[float, float, float],
+    origin: tuple[float, float, float], r2: float, degrees: range,
+) -> dict[int, float | None]:
+    """Brute force: march each OD line of the incoming tube along v1 until it is
+    inside the receiving cylinder. Returns the entry position along v1 from
+    tube_point per degree (None where the line never enters).
+
+    Degree phi is measured from ref, positive about v1 (the add-in's convention).
+    """
+    n = math.sqrt(sum(a * a for a in axis))
+    w = tuple(a / n for a in axis)
+    e2 = (v1[1] * ref[2] - v1[2] * ref[1], v1[2] * ref[0] - v1[0] * ref[2],
+          v1[0] * ref[1] - v1[1] * ref[0])
+
+    def inside(p: list[float]) -> bool:
+        d = [p[i] - origin[i] for i in range(3)]
+        along = sum(d[i] * w[i] for i in range(3))
+        return sum(d[i] * d[i] for i in range(3)) - along * along <= r2 * r2
+
+    out: dict[int, float | None] = {}
+    for deg in degrees:
+        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        base = [tube_point[i] + r1 * (c * ref[i] + s * e2[i]) for i in range(3)]
+        samples = [-30.0 + 0.01 * k for k in range(6001)]
+        first = next((t for t in samples if inside([base[i] + t * v1[i] for i in range(3)])), None)
+        if first is None:
+            out[deg] = None
+            continue
+        lo, hi = first - 0.01, first
+        for _ in range(60):
+            mid = (lo + hi) / 2.0
+            if inside([base[i] + mid * v1[i] for i in range(3)]):
+                hi = mid
+            else:
+                lo = mid
+        out[deg] = hi
+    return out
+
+
+class TestOffsetJoints:
+    """Exact intersection when the centerlines do not cross (tangent / offset joints)."""
+
+    # A leg at 60 deg to an axle on the X axis, its centerline offset from the
+    # axle's (the Moon Patrol v31 trapezoid geometry, inches).
+    V1 = (0.5, -0.6723, -0.5459)
+    END = (21.1768, 0.4819, -0.7358)
+
+    @classmethod
+    def _leg(cls) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        from core.cope_path import _compute_extrados
+        n = math.sqrt(sum(a * a for a in cls.V1))
+        v1 = (cls.V1[0] / n, cls.V1[1] / n, cls.V1[2] / n)
+        ref = _compute_extrados((1.0, 0.0, 0.0), v1)
+        assert ref is not None
+        return v1, ref
+
+    @pytest.mark.parametrize(("od2", "shift"), [(3.5, (0.0, 0.0, 0.0)), (3.5, (0.0, 0.3, -0.2)), (2.0, (0.0, -0.4, 0.1))])
+    def test_profile_and_long_point_match_raycast(self, od2: float, shift: tuple[float, float, float]) -> None:
+        v1, ref = self._leg()
+        origin = shift  # moving the axle off the origin changes the offset
+        result = calculate_cope(
+            v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), od2, "Axle", origin)], ref,
+            tube_point=self.END,
+        )
+        truth = _ray_march(v1, ref, 0.875, self.END, (1.0, 0.0, 0.0), origin, od2 / 2.0,
+                           range(0, 360, 10))
+        assert result.long_point is not None
+        z_min = min(result.z_profile)
+        for deg, t in truth.items():
+            if t is None:
+                continue
+            # entry along v1 from tube_point = long point - depth from the long point
+            entry = result.long_point - (result.z_profile[deg] - z_min)
+            assert entry == pytest.approx(t, abs=1e-6), deg
+        # the long point is the latest entry of all 360 lines
+        assert result.long_point >= max(t for t in truth.values() if t is not None) - 1e-9
+        for deg, t in truth.items():
+            assert (deg in result.overhang_degrees) == (t is None)
+
+    def test_offset_is_reported(self) -> None:
+        v1, ref = self._leg()
+        result = calculate_cope(
+            v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 3.5, "Axle", (0.0, 0.0, 0.0))], ref,
+            tube_point=self.END,
+        )
+        assert result.passes[0].axis_offset == pytest.approx(0.875, abs=1e-3)
+        assert any("offset 0.875" in w for w in result.warnings)
+
+    def test_v31_released_profile(self) -> None:
+        """The released Moon Patrol v31 template (exact offset intersection, made by hand).
+
+        v31 indexes depth CCW seen from the cope end from the inside of the bend
+        (REF at 180); the add-in's printed profile starts at REF, so shift by 180.
+        Samples of v31 'left' (the +X end), depth from the long point.
+        """
+        from core.cope_template import printed_profile
+
+        v1, ref = self._leg()
+        result = calculate_cope(
+            v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 3.5, "Axle", (0.0, 0.0, 0.0))], ref,
+            tube_point=self.END,
+        )
+        printed = printed_profile(result)
+        v31_left = {  # moon-patrol/shop-sheets/trapezoid-tube-v31.json, left.depth
+            0: 2.2391, 28: 2.3783, 60: 2.2527, 90: 2.0046, 135: 1.6256,
+            180: 1.2287, 225: 0.6795, 269: 0.0, 300: 0.9636, 330: 1.758,
+        }
+        for deg, depth in v31_left.items():
+            # v31 was sampled on its own degree grid; 0.011 is half a degree of slope
+            assert printed[(deg + 180) % 360] == pytest.approx(depth, abs=0.011), deg
+
+    def test_receiver_axis_sign_irrelevant_with_offset(self) -> None:
+        v1, ref = self._leg()
+        plus = calculate_cope(v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 3.5, "A", (0.0, 0.0, 0.0))], ref, tube_point=self.END)
+        minus = calculate_cope(v1, 1.75, [ReceivingTube((-1.0, 0.0, 0.0), 3.5, "A", (5.0, 0.0, 0.0))], ref, tube_point=self.END)
+        assert plus.z_profile == pytest.approx(minus.z_profile, abs=1e-9)
+        assert plus.long_point == pytest.approx(minus.long_point, abs=1e-9)
+
+    def test_crossing_with_positions_matches_the_saddle_formula(self) -> None:
+        """Positions on a crossing joint change nothing but add the long point."""
+        a = math.radians(43.1)
+        v1, ref = (-math.cos(a), -math.sin(a), 0.0), (-math.sin(a), math.cos(a), 0.0)
+        end = (-2.0 * v1[0], -2.0 * v1[1], 0.0)  # modelled end 2.0 short of the crossing
+        plain = calculate_cope(v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 3.0)], ref)
+        placed = calculate_cope(v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 3.0, "", (4.0, 0.0, 0.0))], ref, tube_point=end)
+        assert placed.z_profile == pytest.approx(plain.z_profile, abs=1e-9)
+        assert plain.long_point is None
+        # crossing is 2.0 ahead of the end; the long point is min(z) behind it
+        assert placed.long_point == pytest.approx(2.0 - min(plain.z_profile), abs=1e-9)
+        assert placed.passes[0].axis_offset == 0.0
+
+    def test_tube_runs_past_the_side(self) -> None:
+        """Offset nearly the sum of radii: most of the tube misses, which is overhang."""
+        v1 = (0.0, 0.0, 1.0)
+        result = calculate_cope(
+            v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 1.75, "Rail", (0.0, 1.6, 2.0))],
+            (1.0, 0.0, 0.0), tube_point=(0.0, 0.0, 0.0),
+        )
+        assert 0 < len(result.overhang_degrees) < 360
+        assert any("runs past the side" in w for w in result.warnings)
+        # Lines at height y touch the rail (axis along X at y=1.6, z=2.0, radius 0.875) when
+        # y >= 0.725, first at z = 2.0 - sqrt(0.875^2 - (y - 1.6)^2). The farthest contact is the
+        # line that just grazes it (y = 0.725), at z = 2.0 exactly, between sampled degrees.
+        assert result.long_point == pytest.approx(2.0, abs=1e-9)
+        z_min = min(result.z_profile)
+        assert all(result.z_profile[d] == z_min for d in result.overhang_degrees)
+
+    def test_receiver_out_of_reach_is_an_error(self) -> None:
+        with pytest.raises(ValueError, match="does not touch any receiving tube"):
+            calculate_cope(
+                (0.0, 0.0, 1.0), 1.75,
+                [ReceivingTube((1.0, 0.0, 0.0), 1.75, "Far", (0.0, 5.0, 2.0))],
+                (1.0, 0.0, 0.0), tube_point=(0.0, 0.0, 0.0),
+            )
+
+    def test_positions_need_every_receiver(self) -> None:
+        """One receiver without an origin: positions are not used (crossing assumed)."""
+        v1, ref = self._leg()
+        result = calculate_cope(
+            v1, 1.75,
+            [ReceivingTube((1.0, 0.0, 0.0), 3.5, "A", (0.0, 0.0, 0.0)), ReceivingTube((0.0, 1.0, 0.0), 1.75, "B")],
+            ref, tube_point=self.END,
+        )
+        assert result.long_point is None
+        assert all(p.axis_offset == 0.0 for p in result.passes)

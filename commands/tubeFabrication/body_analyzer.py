@@ -17,8 +17,7 @@ from ...models.types import Point3D, Vector3D
 from ...models.body_path_data import BodyPathResult
 from ...models.cope_data import ReceivingTube
 from ...core.body_path import body_path_to_straights_and_bends, detect_path_direction
-from ...core.cope_path import compute_end_reference, compute_long_point_adjustment
-from ...core.tolerances import CONNECTIVITY_CM
+from ...core.cope_path import compute_end_reference
 from ...core.cope_math import calculate_cope, _compute_inclination_angle
 from ...core.combined_output import CopePageData
 from ...core.geometry import normalize, dot_product, cross_product, magnitude
@@ -275,6 +274,7 @@ def _build_end_page(
     if not receiving:
         return None
 
+    to_unit = units.cm_to_unit
     try:
         result = calculate_cope(
             v1=ref.tube_direction,
@@ -282,6 +282,7 @@ def _build_end_page(
             receiving_tubes=receiving,
             reference_vector=ref.extrados_direction,
             unit_label=units.unit_symbol,
+            tube_point=(end_point[0] * to_unit, end_point[1] * to_unit, end_point[2] * to_unit),
         )
     except ValueError as e:
         futil.log(f"  {log_label} end: cope not computed — {e}")
@@ -306,21 +307,21 @@ def _build_end_page(
             "Check the fit before cutting."
         )
     else:
-        adjustment = _long_point_adjustment(
-            end_point, ref.tube_direction, receivers, result.z_profile,
-            analysis.body_path.od_radius, units,
-        )
-        if adjustment is None:
-            notes.append(
-                "Cut length NOT adjusted for the cope: tube centerlines do not "
-                "meet at this joint. Check the fit before cutting."
-            )
-        elif abs(adjustment) / units.cm_to_unit >= _ADJUSTMENT_REPORT_THRESHOLD_CM:
+        # The exact long point, from the joint geometry: the tube must end
+        # there whatever length (or cope) the model happens to have.
+        adjustment = result.long_point
+        if adjustment is not None and abs(adjustment) / to_unit >= _ADJUSTMENT_REPORT_THRESHOLD_CM:
             change = "adds" if adjustment > 0 else "removes"
             notes.append(
                 f"Cut length {change} {abs(adjustment):.3f}{units.unit_symbol} at this "
                 f"end so the tube ends at the cope's long point (template TUBE END)."
             )
+            if _end_is_coped(analysis, path_end):
+                notes.append(
+                    "The model's tube is already coped here but ends "
+                    f"{abs(adjustment):.3f}{units.unit_symbol} from the calculated long "
+                    "point: the model's cope does not fit this joint. Check the model."
+                )
     futil.log(f"  {log_label} end: long-point length adjustment = {adjustment}")
 
     return CopePageData(
@@ -336,33 +337,9 @@ def _build_end_page(
     )
 
 
-def _long_point_adjustment(
-    end_point: Point3D,
-    tube_direction: Vector3D,
-    receivers: list[ReceiverHit],
-    z_profile: list[float],
-    od_radius_cm: float,
-    units: "UnitConfig",
-) -> float | None:
-    """Display-unit length to add so this end finishes at the cope long point.
-
-    Every receiver must agree on the crossing point (the formula assumes all
-    centerlines meet at one node); otherwise None.
-    """
-    if not z_profile:
-        return None
-    z_min_cm = min(z_profile) / units.cm_to_unit
-    values: list[float] = []
-    for _body, axis, _od_r, origin in receivers:
-        adj = compute_long_point_adjustment(
-            end_point, tube_direction, origin, axis, z_min_cm, od_radius_cm,
-        )
-        if adj is None:
-            return None
-        values.append(adj)
-    if max(values) - min(values) > CONNECTIVITY_CM:
-        return None
-    return values[0] * units.cm_to_unit
+def _end_is_coped(analysis: BodyAnalysisResult, path_end: Literal["start", "end"]) -> bool:
+    """Whether the model already has a cope at this end."""
+    return analysis.start_is_coped if path_end == "start" else analysis.end_is_coped
 
 
 def _build_receiving_list(
@@ -377,19 +354,20 @@ def _build_receiving_list(
         units: Unit configuration for OD conversion.
 
     Returns:
-        List of ReceivingTube with OD in display units.
+        List of ReceivingTube with OD and centerline origin in display units.
     """
     result: list[ReceivingTube] = []
-    for body, axis, od_radius, _origin in receiving:
+    to_unit = units.cm_to_unit
+    for body, axis, od_radius, origin in receiving:
         try:
             norm_axis = normalize(axis)
         except ValueError:
             continue
-        od_display = 2.0 * od_radius * units.cm_to_unit
         result.append(ReceivingTube(
             vector=norm_axis,
-            od=od_display,
+            od=2.0 * od_radius * to_unit,
             name=body.name,
+            origin=(origin[0] * to_unit, origin[1] * to_unit, origin[2] * to_unit),
         ))
     return result
 

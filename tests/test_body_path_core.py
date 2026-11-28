@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from core.body_path import (
     body_path_to_straights_and_bends,
     detect_path_direction,
     _get_straight_vector,
     _scale_point,
-    _find_next_straight_vector,
 )
 from models.body_path_data import BodyFaceSegment, BodyPathResult
 from models.units import UnitConfig
@@ -316,18 +317,20 @@ class TestEdgeCases:
         assert len(straights) == 1
         assert len(bends) == 1
 
-    def test_axis_fallback_when_no_circle_centers(self) -> None:
-        """When circle centers are missing, fall back to axis * length."""
+    def test_single_straight_without_circle_centers_runs_start_to_end(self) -> None:
+        """Both ends coped: the path's own end points (its axial extremes) give the direction.
+
+        The cylinder axis has an arbitrary sign in Fusion, so it is not trusted for direction.
+        """
         seg = _straight_seg(
-            axis=(0.0, 0.0, 1.0),
+            axis=(0.0, 0.0, -1.0),
             length=20.0,
             start_center=None,
             end_center=None,
         )
-        path = _make_path([seg])
+        path = _make_path([seg], start_point=(0.0, 0.0, 0.0), end_point=(0.0, 0.0, 20.0))
         straights, _, _ = body_path_to_straights_and_bends(path, _inches_unit())
-        # Vector should be (0, 0, 20) — axis direction * length
-        assert abs(straights[0].vector[2] - 20.0) < 0.001
+        assert straights[0].vector == pytest.approx((0.0, 0.0, 20.0))
 
     def test_zero_length_straight(self) -> None:
         """Zero-length straight should produce zero-length vector."""
@@ -482,24 +485,106 @@ class TestScalePoint:
 # ── _find_next_straight_vector ──
 
 
-class TestFindNextStraightVector:
-    def test_finds_next_straight(self) -> None:
-        s1 = _straight_seg(start_center=(0.0, 0.0, 0.0), end_center=(10.0, 0.0, 0.0))
-        b = _bend_seg()
-        s2 = _straight_seg(start_center=(10.0, 0.0, 0.0), end_center=(10.0, 10.0, 0.0))
-        segments = [s1, b, s2]
-        vec = _find_next_straight_vector(segments, b)
-        assert vec is not None
-        assert abs(vec[1] - 10.0) < 0.001
+class TestStraightOrientation:
+    """Straights point along the path whatever order their circle centers were found in.
 
-    def test_no_straight_after_bend(self) -> None:
-        s1 = _straight_seg(start_center=(0.0, 0.0, 0.0), end_center=(10.0, 0.0, 0.0))
-        b = _bend_seg()
-        segments = [s1, b]
-        vec = _find_next_straight_vector(segments, b)
-        assert vec is None
+    Live finding (v31 trapezoid): the top straight's centers came back end-first, so its
+    vector pointed backwards and the cope REF landed on the inside of the bend.
+    """
 
-    def test_empty_segments(self) -> None:
-        b = _bend_seg()
-        vec = _find_next_straight_vector([], b)
-        assert vec is None
+    @staticmethod
+    def _trapezoid(reverse_top: bool) -> BodyPathResult:
+        # legs at 60 deg in the XY plane, coped ends (one circle center each)
+        top = ((0.0, 10.0, 0.0), (20.0, 10.0, 0.0))
+        if reverse_top:
+            top = (top[1], top[0])
+        h = 10.0 / math.tan(math.radians(60.0))
+        return _make_path(
+            [
+                _straight_seg(axis=(-0.5, -0.866, 0.0), length=11.547,
+                              end_center=(0.0, 10.0, 0.0), non_circle_edges=2),
+                _bend_seg(bend_angle=60.0, clr=5.0),
+                _straight_seg(axis=(1.0, 0.0, 0.0), length=20.0, start_center=top[0], end_center=top[1]),
+                _bend_seg(bend_angle=60.0, clr=5.0),
+                _straight_seg(axis=(0.5, 0.866, 0.0), length=11.547, start_center=(20.0, 10.0, 0.0),
+                              non_circle_edges=2),
+            ],
+            start_point=(-h, 0.0, 0.0), end_point=(20.0 + h, 0.0, 0.0),
+            start_is_coped=True, end_is_coped=True,
+        )
+
+    @pytest.mark.parametrize("reverse_top", [False, True])
+    def test_vectors_follow_the_path(self, reverse_top: bool) -> None:
+        straights, _, _ = body_path_to_straights_and_bends(self._trapezoid(reverse_top), _inches_unit())
+        assert straights[0].vector[1] > 0  # up the first leg
+        assert straights[1].vector[0] > 0  # along the top toward the end
+        assert straights[2].vector[1] < 0  # down the last leg
+        assert straights[1].start == pytest.approx(_scale_point((0.0, 10.0, 0.0), 1 / 2.54))
+
+    @pytest.mark.parametrize("reverse_top", [False, True])
+    def test_cope_reference_is_the_back_of_the_bend(self, reverse_top: bool) -> None:
+        from core.cope_path import compute_end_reference
+
+        straights, bends, _ = body_path_to_straights_and_bends(self._trapezoid(reverse_top), _inches_unit())
+        end = compute_end_reference(straights, bends, "end")
+        start = compute_end_reference(straights, bends, "start")
+        assert end.extrados_direction is not None and start.extrados_direction is not None
+        # the outside of each top corner points up (+Y) and outward
+        assert end.extrados_direction[1] > 0 and end.extrados_direction[0] > 0
+        assert start.extrados_direction[1] > 0 and start.extrados_direction[0] < 0
+
+    def test_rotation_does_not_depend_on_center_order(self) -> None:
+        def path(flip: bool) -> BodyPathResult:
+            b = ((10.0, 0.0, 0.0), (10.0, 10.0, 0.0))
+            c = ((10.0, 10.0, 0.0), (10.0, 10.0, 10.0))
+            return _make_path([
+                _straight_seg(start_center=(0.0, 0.0, 0.0), end_center=(10.0, 0.0, 0.0)),
+                _bend_seg(),
+                _straight_seg(start_center=b[1] if flip else b[0], end_center=b[0] if flip else b[1]),
+                _bend_seg(),
+                _straight_seg(start_center=c[1] if flip else c[0], end_center=c[0] if flip else c[1]),
+            ], end_point=(10.0, 10.0, 10.0))
+
+        _, plain, _ = body_path_to_straights_and_bends(path(False), _inches_unit())
+        _, flipped, _ = body_path_to_straights_and_bends(path(True), _inches_unit())
+        assert plain[1].rotation == pytest.approx(90.0)
+        assert flipped[1].rotation == pytest.approx(plain[1].rotation)
+
+    def test_unknown_ends_fall_back_to_the_axis(self) -> None:
+        seg = _straight_seg(axis=(0.0, 1.0, 0.0), length=4.0)
+        middle = _make_path([_straight_seg(start_center=(0.0, 0.0, 0.0), end_center=(1.0, 0.0, 0.0)),
+                             _bend_seg(), seg, _bend_seg(),
+                             _straight_seg(start_center=(2.0, 0.0, 0.0), end_center=(3.0, 0.0, 0.0))])
+        straights, _, _ = body_path_to_straights_and_bends(middle, _inches_unit())
+        assert straights[1].vector == pytest.approx((0.0, 4.0, 0.0))
+
+
+class TestAxisExtremes:
+    """axis_extremes: a coped straight's true extent from points on its boundary."""
+
+    def test_slanted_tube_extent_is_its_length(self):
+        from core.body_path import axis_extremes
+
+        a = (0.5, -0.6723, -0.5459)
+        n = math.sqrt(sum(x * x for x in a))
+        axis = (a[0] / n, a[1] / n, a[2] / n)
+        # points on a 1.75" tube's surface, 0 to 9.518 along the axis (the v31 leg)
+        side = _perpendicular(axis)
+        points = [
+            tuple(t * axis[i] + 0.875 * side[i] for i in range(3)) for t in (0.0, 4.0, 9.518)
+        ] + [tuple(t * axis[i] - 0.875 * side[i] for i in range(3)) for t in (0.0, 7.124)]
+        low, high = axis_extremes(points, (0.0, 0.0, 0.0), axis)
+        assert math.dist(low, high) == pytest.approx(9.518, abs=1e-9)
+        assert low == pytest.approx((0.0, 0.0, 0.0), abs=1e-12)
+        assert high == pytest.approx(tuple(9.518 * c for c in axis), abs=1e-9)
+
+    def test_no_points(self):
+        from core.body_path import axis_extremes
+
+        assert axis_extremes([], (0.0, 0.0, 0.0), (1.0, 0.0, 0.0)) is None
+
+
+def _perpendicular(axis: tuple[float, float, float]) -> tuple[float, float, float]:
+    c = (axis[1] * 0 - axis[2] * 1, axis[2] * 0 - axis[0] * 0, axis[0] * 1 - axis[1] * 0)  # axis x Y
+    n = math.sqrt(sum(x * x for x in c))
+    return (c[0] / n, c[1] / n, c[2] / n)

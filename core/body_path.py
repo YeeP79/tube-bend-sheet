@@ -16,6 +16,7 @@ from ..models.body_path_data import BodyFaceSegment, BodyPathResult
 from ..models.bend_data import StraightSection, BendData
 from ..models.units import UnitConfig
 from .geometry import (
+    add_vectors,
     cross_product,
     magnitude,
     normalize,
@@ -46,36 +47,22 @@ def body_path_to_straights_and_bends(
     """
     straights: list[StraightSection] = []
     bends: list[BendData] = []
-    vectors: list[Vector3D] = []
+    oriented = _orient_straights(path)
+    vectors = [vector for vector, _, _ in oriented]
 
     straight_num = 0
     bend_num = 0
 
     for seg in path.segments:
         if seg.face_type == "straight":
+            vector, start_cm, end_cm = oriented[straight_num]
             straight_num += 1
-            vector = _get_straight_vector(seg)
-            vectors.append(vector)
-
-            length_cm = seg.length
-            length_display = length_cm * units.cm_to_unit
-
-            # Convert endpoints to display units
-            start_display = _scale_point(
-                seg.start_center or seg.origin or (0.0, 0.0, 0.0),
-                units.cm_to_unit,
-            )
-            end_display = _scale_point(
-                seg.end_center or seg.origin or (0.0, 0.0, 0.0),
-                units.cm_to_unit,
-            )
-
             straights.append(StraightSection(
                 number=straight_num,
-                length=length_display,
-                start=start_display,
-                end=end_display,
-                vector=vector,  # Internal units (cm)
+                length=seg.length * units.cm_to_unit,
+                start=_scale_point(start_cm, units.cm_to_unit),
+                end=_scale_point(end_cm, units.cm_to_unit),
+                vector=vector,  # Internal units (cm), pointing along the path
             ))
 
         elif seg.face_type == "bend":
@@ -83,16 +70,10 @@ def body_path_to_straights_and_bends(
             bend_angle = seg.bend_angle
             clr_cm = seg.clr
             arc_length_display = (clr_cm * math.radians(bend_angle)) * units.cm_to_unit
-
-            # Compute rotation from adjacent straight vectors
-            rotation = _compute_bend_rotation(
-                bend_num, vectors, path.segments, seg,
-            )
-
             bends.append(BendData(
                 number=bend_num,
                 angle=bend_angle,
-                rotation=rotation,
+                rotation=_compute_bend_rotation(bend_num, vectors),
                 arc_length=arc_length_display,
             ))
 
@@ -192,12 +173,63 @@ def _scale_point(point: Point3D, factor: float) -> Point3D:
     return (point[0] * factor, point[1] * factor, point[2] * factor)
 
 
-def _compute_bend_rotation(
-    bend_num: int,
-    vectors: list[Vector3D],
-    segments: list[BodyFaceSegment],
-    current_bend: BodyFaceSegment,
-) -> float | None:
+def _orient_straights(path: BodyPathResult) -> list[tuple[Vector3D, Point3D, Point3D]]:
+    """Each straight's direction, start and end (cm), pointing along the path.
+
+    The extractor finds a straight's two circle centers in no particular
+    order, so its raw vector can point backwards. Everything downstream
+    assumes travel order: the cope REF (_compute_extrados walks toward the
+    cope end) and the bend rotations. Walking from the path start, each
+    straight runs from its end nearer the walk to its far end. A coped end
+    has no circle center; the path's own start or end point stands in.
+
+    Args:
+        path: The extracted path
+
+    Returns:
+        (vector, start, end) per straight, in path order
+    """
+    segs = [seg for seg in path.segments if seg.face_type == "straight"]
+    cursor = path.start_point
+    out: list[tuple[Vector3D, Point3D, Point3D]] = []
+    for index, seg in enumerate(segs):
+        ends = _straight_ends(seg, path, index == 0, index == len(segs) - 1)
+        if ends is None:
+            raw = _get_straight_vector(seg)
+            base = seg.origin or cursor
+            out.append((raw, base, add_vectors(base, raw)))
+            continue
+        a, b = ends
+        if _dist_sq(a, cursor) > _dist_sq(b, cursor):
+            a, b = b, a
+        out.append((subtract_vectors(b, a), a, b))
+        cursor = b
+    return out
+
+
+def _dist_sq(a: Point3D, b: Point3D) -> float:
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+
+
+def _straight_ends(
+    seg: BodyFaceSegment, path: BodyPathResult, first: bool, last: bool,
+) -> tuple[Point3D, Point3D] | None:
+    """The straight's two end points, unordered, or None when they are not known."""
+    if seg.start_center is not None and seg.end_center is not None:
+        return seg.start_center, seg.end_center
+    if first and last:
+        return path.start_point, path.end_point
+    known = seg.start_center or seg.end_center
+    if known is None:
+        return None
+    if first:
+        return path.start_point, known
+    if last:
+        return known, path.end_point
+    return None
+
+
+def _compute_bend_rotation(bend_num: int, vectors: list[Vector3D]) -> float | None:
     """Compute rotation angle for a bend from adjacent straight vectors.
 
     Uses the cross-product method: the bend plane normal is the cross
@@ -206,77 +238,43 @@ def _compute_bend_rotation(
 
     Args:
         bend_num: 1-based bend number.
-        vectors: List of straight vectors accumulated so far.
-        segments: All path segments.
-        current_bend: The current bend segment.
+        vectors: Every straight's vector, in path order, pointing along it.
 
     Returns:
-        Rotation angle in degrees, or None for the first bend.
+        Rotation angle in degrees, or None for the first bend (or when a
+        neighbouring straight is missing or degenerate).
     """
-    if bend_num <= 1:
+    if bend_num <= 1 or bend_num >= len(vectors):
         return None
-
-    # We need at least 3 straight vectors to compute a rotation:
-    # vectors[-2] is the incoming for the previous bend
-    # vectors[-1] is the outgoing for the previous bend / incoming for current
-    # The next straight (not yet in vectors) is the outgoing for current bend.
-    # But vectors only has straights seen so far, and the outgoing straight for
-    # the current bend hasn't been added yet.
-
-    # For bend N (1-based), we need vectors at indices:
-    # prev bend: incoming = vectors[bend_num-2], outgoing = vectors[bend_num-1]
-    # curr bend: incoming = vectors[bend_num-1], outgoing = vectors[bend_num]
-    # But vectors[bend_num] hasn't been added yet — find it from segments.
-
-    incoming_idx_prev = bend_num - 2  # 0-based index for prev bend incoming
-    outgoing_idx_prev = bend_num - 1  # 0-based index for prev bend outgoing
-
-    incoming_idx_curr = bend_num - 1  # Same as prev outgoing
-    # The outgoing vector for the current bend is the NEXT straight after this bend
-    outgoing_vector_curr = _find_next_straight_vector(segments, current_bend)
-
-    if outgoing_vector_curr is None:
+    prev_normal = cross_product(vectors[bend_num - 2], vectors[bend_num - 1])
+    curr_normal = cross_product(vectors[bend_num - 1], vectors[bend_num])
+    if magnitude(prev_normal) < ZERO_MAGNITUDE or magnitude(curr_normal) < ZERO_MAGNITUDE:
         return None
-
-    if incoming_idx_prev < 0 or outgoing_idx_prev >= len(vectors):
-        return None
-    if incoming_idx_curr >= len(vectors):
-        return None
-
-    # Compute bend plane normals
-    prev_normal = cross_product(vectors[incoming_idx_prev], vectors[outgoing_idx_prev])
-    curr_normal = cross_product(vectors[incoming_idx_curr], outgoing_vector_curr)
-
-    prev_mag = magnitude(prev_normal)
-    curr_mag = magnitude(curr_normal)
-
-    if prev_mag < ZERO_MAGNITUDE or curr_mag < ZERO_MAGNITUDE:
-        return None
-
     return calculate_rotation(prev_normal, curr_normal)
 
 
-def _find_next_straight_vector(
-    segments: list[BodyFaceSegment],
-    bend_seg: BodyFaceSegment,
-) -> Vector3D | None:
-    """Find the direction vector of the straight segment after a bend.
+def axis_extremes(
+    points: list[Point3D], origin: Point3D, axis: Vector3D,
+) -> tuple[Point3D, Point3D] | None:
+    """The centerline points level with the lowest and highest of ``points`` along ``axis``.
 
     Args:
-        segments: All ordered path segments.
-        bend_seg: The bend segment to search after.
+        points: Points on a tube's surface (its face boundaries)
+        origin: A point on the tube's centerline
+        axis: The centerline direction (unit)
 
     Returns:
-        Direction vector (cm) or None if no straight follows.
+        (point at the minimum, point at the maximum) on the centerline, or
+        None when there are no points
     """
-    found_bend = False
-    for seg in segments:
-        if seg is bend_seg:
-            found_bend = True
-            continue
-        if found_bend and seg.face_type == "straight":
-            vec = _get_straight_vector(seg)
-            if magnitude(vec) > ZERO_MAGNITUDE:
-                return vec
-            return None
-    return None
+    if not points:
+        return None
+    projections = [
+        (p[0] - origin[0]) * axis[0] + (p[1] - origin[1]) * axis[1] + (p[2] - origin[2]) * axis[2]
+        for p in points
+    ]
+
+    def at(t: float) -> Point3D:
+        return (origin[0] + t * axis[0], origin[1] + t * axis[1], origin[2] + t * axis[2])
+
+    return at(min(projections)), at(max(projections))

@@ -10,9 +10,9 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from ..models.bend_data import BendData, StraightSection
-from ..models.types import Point3D, Vector3D
+from ..models.types import Vector3D
 from .geometry import dot_product, magnitude, normalize, vectors_are_collinear
-from .tolerances import COPE_AXIS_SKEW_RATIO, ZERO_MAGNITUDE
+from .tolerances import ZERO_MAGNITUDE
 
 
 @dataclass(slots=True)
@@ -147,71 +147,6 @@ def _compute_extrados(v_in: Vector3D, v_out: Vector3D) -> Vector3D | None:
         perp[1] / perp_mag,
         perp[2] / perp_mag,
     )
-
-
-def compute_long_point_adjustment(
-    end_point: Point3D,
-    tube_direction: Vector3D,
-    receiver_origin: Point3D,
-    receiver_axis: Vector3D,
-    z_min: float,
-    od_radius: float,
-) -> float | None:
-    """Length to add at a cope end so the tube ends at the cope's long point.
-
-    The saddle formula measures z back along the incoming tube from where
-    its centerline crosses the receiver's centerline; the long point (where
-    the template's TUBE END edge goes) is z_min behind that crossing.  The
-    modelled tube may end anywhere — at the long point if it was coped in
-    the model, or at the receiver's surface/centerline if it was not.
-
-    All arguments share one length unit (the result is in that unit).
-
-    Args:
-        end_point: Centerline end point of the modelled tube.
-        tube_direction: Unit vector pointing outward from this end.
-        receiver_origin: Any point on the receiving tube's centerline.
-        receiver_axis: Receiving tube axis direction (either sign).
-        z_min: Minimum of the cope z-profile (long-point offset from the
-            centerline crossing).
-        od_radius: Incoming tube OD radius, used for the skew tolerance.
-
-    Returns:
-        Signed length to add to the terminal straight (negative = trim),
-        or None when the centerlines are parallel or too far from
-        intersecting for the formula's long point to be trusted.
-    """
-    try:
-        v1 = normalize(tube_direction)
-        a = normalize(receiver_axis)
-    except ValueError:
-        return None
-
-    b = dot_product(v1, a)
-    denom = 1.0 - b * b
-    if denom < ZERO_MAGNITUDE:
-        return None
-
-    w0 = (
-        end_point[0] - receiver_origin[0],
-        end_point[1] - receiver_origin[1],
-        end_point[2] - receiver_origin[2],
-    )
-    d = dot_product(v1, w0)
-    e = dot_product(a, w0)
-    # Closest points: end_point + s*v1 on the tube, receiver_origin + u*a
-    s = (b * e - d) / denom
-    u = (e - b * d) / denom
-    gap = (
-        w0[0] + s * v1[0] - u * a[0],
-        w0[1] + s * v1[1] - u * a[1],
-        w0[2] + s * v1[2] - u * a[2],
-    )
-    if magnitude(gap) > COPE_AXIS_SKEW_RATIO * od_radius:
-        return None
-
-    # Crossing is s ahead of the modelled end; long point is z_min behind it
-    return s - z_min
 
 
 def apply_end_length_adjustments(

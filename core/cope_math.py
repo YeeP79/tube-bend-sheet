@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from ..models.cope_data import CopePass, CopeResult, ReceivingTube
-from ..models.types import Vector3D
+from ..models.types import Point3D, Vector3D
 from .geometry import (
     cross_product,
     dot_product,
@@ -24,6 +24,7 @@ from .conventions import (
     ROTATION_ZERO_STRAIGHT_DESCRIPTION,
 )
 from .tolerances import (
+    AXIS_OFFSET_REPORT_RATIO,
     HOLESAW_CLEARANCE,
     HOLESAW_DEEP_THRESHOLD,
     HOLESAW_EXTRA_DEEP_THRESHOLD,
@@ -50,9 +51,17 @@ def calculate_cope(
     receiving_tubes: list[ReceivingTube],
     reference_vector: Vector3D | None = None,
     unit_label: str = '"',
+    tube_point: Point3D | None = None,
 ) -> CopeResult:
     """
     Calculate cope settings for a tube at a multi-tube node.
+
+    The profile is the exact intersection of the incoming tube's OD with
+    each receiving tube's OD: every line along the incoming tube's surface
+    is intersected with the receiving cylinder. When the centerlines cross
+    this is the classic saddle formula; when they are offset (a tangent or
+    near-tangent joint) the offset is part of the intersection, and lines
+    that run past the side of every receiver are reported as overhang.
 
     Args:
         v1: Incoming tube centerline unit vector
@@ -61,6 +70,11 @@ def calculate_cope(
         reference_vector: Back-of-bend direction for rotation reference.
             None for straight tubes (uses arbitrary reference).
         unit_label: Unit suffix for warning messages (default: '"' for inches)
+        tube_point: A point on the incoming tube's centerline (its modelled
+            end). With it and every receiver's ``origin``, offsets between
+            centerlines are taken into account and the result carries the
+            long point's position. Without them every centerline is assumed
+            to cross the incoming one at a single node.
 
     Returns:
         CopeResult with pass settings, method recommendation, and z-profile
@@ -158,11 +172,22 @@ def calculate_cope(
     filtered_azimuths = [azimuths[i] for i in valid_indices]
 
     # Compute combined z-profile from above-threshold receivers
-    z_profile, z_owner = _compute_z_profile(filtered_tubes, filtered_inclinations, filtered_azimuths, od1 / 2.0)
+    geometry, datum = _receiver_geometry(v1_norm, filtered_tubes, tube_point)
+    profile = _compute_z_profile(
+        v1_norm, _reference_direction(v1_norm, reference_vector), od1 / 2.0, geometry,
+    )
+    z_profile, z_owner = profile.z, profile.owner
 
     # Detect lobes and build passes
     lobes = _detect_lobes(z_profile, od1)
-    passes = _build_passes(lobes, filtered_inclinations, filtered_azimuths, filtered_tubes, od1, unit_label, z_owner)
+    passes = _build_passes(
+        lobes, filtered_inclinations, filtered_azimuths, filtered_tubes, od1, unit_label,
+        z_owner, profile.peaks,
+    )
+    offsets = [magnitude(g.offset) for g in geometry]
+    names = {rt.name: offsets[i] for i, rt in enumerate(filtered_tubes)}
+    for p in passes:
+        p.axis_offset = round(names.get(p.receiver_name, 0.0), 4)
 
     # Classify method — check ALL receivers' angles, not just those with passes
     method, method_desc = _classify_method(passes, lobes, filtered_inclinations)
@@ -179,6 +204,20 @@ def calculate_cope(
     for p in passes:
         if p.holesaw_warning:
             warnings.append(p.holesaw_warning)
+    for i, rt in enumerate(filtered_tubes):
+        if offsets[i] > AXIS_OFFSET_REPORT_RATIO * od1:
+            name = rt.name or f"tube {i + 1}"
+            warnings.append(
+                f"Receiver '{name}': its centerline is offset {offsets[i]:.3f}{unit_label} "
+                f"from this tube's (they do not cross). The template includes the offset; "
+                f"a notcher must be set off-center by the same amount."
+            )
+    if profile.overhang:
+        warnings.append(
+            f"The tube runs past the side of the receiving tube over "
+            f"{len(profile.overhang)} degrees: nothing to cope there. Trim it square at "
+            f"the long point and weld the edge."
+        )
 
     # Collect all receiver names (including those merged into a single pass)
     all_receiver_names = [rt.name for rt in filtered_tubes if rt.name]
@@ -193,6 +232,8 @@ def calculate_cope(
         reference_description=ref_desc,
         warnings=warnings,
         all_receiver_names=all_receiver_names,
+        long_point=None if datum is None else datum - min(z_profile),
+        overhang_degrees=profile.overhang,
     )
 
 
@@ -291,65 +332,235 @@ def _arbitrary_perpendicular(v: Vector3D) -> Vector3D:
     return normalize(perp)
 
 
-def _compute_z_profile(
-    receiving_tubes: list[ReceivingTube],
-    inclination_angles: list[float],
-    azimuths: list[float],
-    r1: float,
-) -> tuple[list[float], list[int]]:
+@dataclass(frozen=True, slots=True)
+class _ReceiverGeometry:
+    """One receiver placed relative to the incoming tube.
+
+    Attributes:
+        axis: Unit centerline direction, oriented so dot(v1, axis) >= 0
+        radius: OD / 2
+        offset: From the incoming centerline to the receiver's, along their
+            common perpendicular (zero when the centerlines cross)
+        datum_shift: Added to this receiver's depths so every receiver is
+            measured back from the same datum on the incoming centerline
     """
-    Compute the cope z-profile at 1-degree increments around the tube.
+    axis: Vector3D
+    radius: float
+    offset: Vector3D
+    datum_shift: float
 
-    Uses the exact cylinder-cylinder intersection formula:
-        z(azimuth) = [sqrt(R2² - R1²·sin²(azimuth)) - R1·cos(alpha)·cos(azimuth)] / sin(alpha)
 
-    where alpha is the inclination angle (a.k.a. included angle) between tube
-    axes, R1 is the incoming tube radius, and R2 is the receiving tube radius.
-    The azimuth is the angle around the incoming tube circumference measured
-    from the cope apex direction.
+@dataclass(slots=True)
+class _Profile:
+    """The enveloped cope profile.
 
-    The final profile is the envelope (max) across all receivers.
+    Attributes:
+        z: Depth back from the datum at each degree (360 values)
+        owner: Receiver index giving z at each degree (-1 for overhang)
+        peaks: Deepest depth of each receiver's own profile, from the datum
+        overhang: Degrees where the tube misses every receiver
+    """
+    z: list[float]
+    owner: list[int]
+    peaks: list[float]
+    overhang: list[int]
+
+
+def _reference_direction(v1: Vector3D, reference_vector: Vector3D | None) -> Vector3D:
+    """The unit direction of degree 0 (REF) in the tube's cross-section.
+
+    The same direction _compute_rotation_mark measures from.
+    """
+    if reference_vector is not None:
+        ref_dir = project_onto_plane(reference_vector, v1)
+        if magnitude(ref_dir) >= 1e-10:
+            return normalize(ref_dir)
+    return _arbitrary_perpendicular(v1)
+
+
+def _receiver_geometry(
+    v1: Vector3D,
+    receiving_tubes: list[ReceivingTube],
+    tube_point: Point3D | None,
+) -> tuple[list[_ReceiverGeometry], float | None]:
+    """Place each receiver relative to the incoming centerline.
 
     Args:
-        receiving_tubes: Receiving tube specs
-        inclination_angles: Inclination angle for each receiver (degrees, 0-90)
-        azimuths: Azimuth offset for each receiver (degrees, 0-360)
-        r1: Incoming tube radius (display units)
+        v1: Incoming tube unit vector (into the joint)
+        receiving_tubes: Receivers, axes already oriented with dot(v1, axis) >= 0
+        tube_point: A point on the incoming centerline, or None
 
     Returns:
-        Tuple of (z_profile, z_owner) where z_profile is 360 floats
-        representing z depth at each degree, and z_owner is 360 ints
-        indicating which receiver index contributes the max z at each degree
-        (-1 if z is zero).
+        The geometry per receiver, and the datum's position along v1 from
+        tube_point (the mean of the receivers' closest-approach points), or
+        None when positions are not known (every centerline crosses at the
+        datum).
     """
-    z_final: list[float] = [0.0] * 360
-    z_owner: list[int] = [-1] * 360
+    positioned = tube_point is not None and all(rt.origin is not None for rt in receiving_tubes)
+    if not positioned or tube_point is None:
+        return [
+            _ReceiverGeometry(normalize(rt.vector), rt.od / 2.0, (0.0, 0.0, 0.0), 0.0)
+            for rt in receiving_tubes
+        ], None
 
-    for i, rt in enumerate(receiving_tubes):
-        alpha_rad = math.radians(inclination_angles[i])
-        sin_alpha = math.sin(alpha_rad)
-        if sin_alpha < 1e-10:
-            continue
+    closest: list[tuple[float, Vector3D]] = []
+    for rt in receiving_tubes:
+        w = normalize(rt.vector)
+        origin = rt.origin if rt.origin is not None else tube_point
+        d0: Vector3D = (
+            tube_point[0] - origin[0], tube_point[1] - origin[1], tube_point[2] - origin[2],
+        )
+        c = dot_product(v1, w)
+        denom = 1.0 - c * c  # > 0: parallel receivers were filtered out
+        a, b = dot_product(v1, d0), dot_product(w, d0)
+        q = (c * b - a) / denom  # tube_point + q*v1 is closest to the receiver axis
+        u = (b - c * a) / denom  # origin + u*w is closest to the incoming axis
+        offset: Vector3D = (
+            origin[0] + u * w[0] - (tube_point[0] + q * v1[0]),
+            origin[1] + u * w[1] - (tube_point[1] + q * v1[1]),
+            origin[2] + u * w[2] - (tube_point[2] + q * v1[2]),
+        )
+        closest.append((q, offset))
 
-        cos_alpha = math.cos(alpha_rad)
-        r2 = rt.od / 2.0
-        azimuth_offset = azimuths[i]
-        r1_sq = r1 * r1
+    datum = sum(q for q, _ in closest) / len(closest)
+    return [
+        _ReceiverGeometry(normalize(rt.vector), rt.od / 2.0, offset, datum - q)
+        for rt, (q, offset) in zip(receiving_tubes, closest, strict=True)
+    ], datum
 
-        for phi in range(360):
-            theta = math.radians(phi - azimuth_offset)
-            sin_phi = math.sin(theta)
-            cos_phi = math.cos(theta)
-            discriminant = r2 * r2 - r1_sq * sin_phi * sin_phi
-            if discriminant < 0.0:
-                continue  # no intersection at this azimuth
-            z_val = (math.sqrt(discriminant) - r1 * cos_alpha * cos_phi) / sin_alpha
-            z_val = max(0.0, z_val)
-            if z_val > z_final[phi]:
-                z_final[phi] = z_val
-                z_owner[phi] = i
 
-    return z_final, z_owner
+def _receiver_depth(
+    phi: float, v1: Vector3D, e1: Vector3D, e2: Vector3D, r1: float, g: _ReceiverGeometry,
+) -> float | None:
+    """Exact cut depth of one surface line of the incoming tube (None where it misses).
+
+    The line at angle ``phi`` (radians) is
+    ``r1*(cos(phi)*e1 + sin(phi)*e2) + t*v1`` (from the receiver's closest
+    point on the incoming centerline). It enters the receiving cylinder at
+    the smaller root of ``|p - offset|^2 - ((p - offset).w)^2 = R^2``; the
+    depth is -t, plus the datum shift.
+    """
+    w = g.axis
+    c = dot_product(v1, w)
+    quad_a = 1.0 - c * c
+    cos_p, sin_p = math.cos(phi), math.sin(phi)
+    rel: Vector3D = (
+        r1 * (cos_p * e1[0] + sin_p * e2[0]) - g.offset[0],
+        r1 * (cos_p * e1[1] + sin_p * e2[1]) - g.offset[1],
+        r1 * (cos_p * e1[2] + sin_p * e2[2]) - g.offset[2],
+    )
+    rel_w = dot_product(rel, w)
+    quad_b = 2.0 * (dot_product(rel, v1) - rel_w * c)
+    quad_c = dot_product(rel, rel) - rel_w * rel_w - g.radius * g.radius
+    discriminant = quad_b * quad_b - 4.0 * quad_a * quad_c
+    if discriminant < 0.0:
+        return None
+    entry = (-quad_b - math.sqrt(discriminant)) / (2.0 * quad_a)
+    return g.datum_shift - entry
+
+
+def _envelope_depth(
+    phi: float, v1: Vector3D, e1: Vector3D, e2: Vector3D, r1: float,
+    geometry: list[_ReceiverGeometry],
+) -> tuple[float | None, int]:
+    """The deepest cut any receiver makes on one surface line, and which receiver."""
+    best: float | None = None
+    owner = -1
+    for index, g in enumerate(geometry):
+        depth = _receiver_depth(phi, v1, e1, e2, r1, g)
+        if depth is not None and (best is None or depth > best):
+            best, owner = depth, index
+    return best, owner
+
+
+_TANGENCY_ITERATIONS = 50
+"""Bisection steps to the exact angle where the tube stops touching (2^-50 of a degree)."""
+
+
+def _contact_edge_depth(
+    hit_deg: int, miss_deg: int, v1: Vector3D, e1: Vector3D, e2: Vector3D, r1: float,
+    geometry: list[_ReceiverGeometry],
+) -> float:
+    """The depth where the tube's contact with the receivers ends, between two sampled degrees.
+
+    Between a degree that touches and one that misses there is a line that
+    just grazes a receiver. Its depth can be the shallowest of all (the
+    long point), and 1-degree sampling would otherwise miss it.
+    """
+    lo, hi = math.radians(hit_deg), math.radians(miss_deg)
+    depth, _ = _envelope_depth(lo, v1, e1, e2, r1, geometry)
+    assert depth is not None
+    for _ in range(_TANGENCY_ITERATIONS):
+        mid = (lo + hi) / 2.0
+        at_mid, _ = _envelope_depth(mid, v1, e1, e2, r1, geometry)
+        if at_mid is None:
+            hi = mid
+        else:
+            lo, depth = mid, at_mid
+    return depth
+
+
+def _compute_z_profile(
+    v1: Vector3D,
+    reference: Vector3D,
+    r1: float,
+    geometry: list[_ReceiverGeometry],
+) -> _Profile:
+    """
+    Compute the cope profile at 1-degree increments around the tube.
+
+    Degree phi is measured from the reference direction, positive about v1
+    (clockwise viewed from the coped end), as rotation marks are. Each
+    receiver's depth is the exact surface intersection (_receiver_depth);
+    when the centerlines cross it equals the saddle formula
+
+        z(phi) = [sqrt(R2^2 - R1^2 sin^2(phi')) - R1 cos(alpha) cos(phi')] / sin(alpha)
+
+    The profile is the envelope (max) across receivers. Where the tube
+    misses every receiver nothing is cut: the depth there is the long
+    point's (the minimum), so the template trims it square.
+
+    Args:
+        v1: Incoming tube unit vector (into the joint)
+        reference: Unit REF direction, perpendicular to v1
+        r1: Incoming tube radius (display units)
+        geometry: The receivers, placed (_receiver_geometry)
+
+    Returns:
+        The profile, its owners, each receiver's peak depth and the overhang
+
+    Raises:
+        ValueError: If the tube touches no receiver at any degree
+    """
+    e2 = cross_product(v1, reference)
+    z: list[float | None] = [None] * 360
+    owner: list[int] = [-1] * 360
+    for phi in range(360):
+        z[phi], owner[phi] = _envelope_depth(math.radians(phi), v1, reference, e2, r1, geometry)
+    peaks: list[float] = []
+    for g in geometry:
+        own = [_receiver_depth(math.radians(phi), v1, reference, e2, r1, g) for phi in range(360)]
+        hits = [d for d in own if d is not None]
+        peaks.append(max(hits) if hits else 0.0)
+
+    touched = [d for d in z if d is not None]
+    if not touched:
+        raise ValueError(
+            "The tube does not touch any receiving tube: their centerlines are "
+            "farther apart than the two radii."
+        )
+    # Where contact ends between two samples, the grazing line can be the
+    # long point: find it exactly.
+    edges = [
+        _contact_edge_depth(phi, step, v1, reference, e2, r1, geometry)
+        for phi in range(360)
+        for step in (phi - 1, phi + 1)
+        if z[phi] is not None and z[step % 360] is None
+    ]
+    long_point = min(touched + edges)
+    overhang = [phi for phi in range(360) if z[phi] is None]
+    filled = [long_point if d is None else d for d in z]
+    return _Profile(filled, owner, peaks, overhang)
 
 
 def _detect_lobes(z_profile: list[float], od: float) -> list[_Lobe]:
@@ -453,6 +664,7 @@ def _build_passes(
     od1: float,
     unit_label: str = '"',
     z_owner: list[int] | None = None,
+    peak_depths: list[float] | None = None,
 ) -> list[CopePass]:
     """
     Build CopePass entries from detected lobes.
@@ -469,6 +681,8 @@ def _build_passes(
         z_owner: Per-degree receiver index that contributes the max z.
             Used for accurate lobe-to-receiver assignment. If None, falls
             back to azimuth-proximity matching.
+        peak_depths: Each receiver's deepest exact depth, for receivers
+            merged into another's lobe. If None, the saddle formula's peak.
 
     Returns:
         List of CopePass entries
@@ -495,10 +709,12 @@ def _build_passes(
         ))
 
     for recv_idx in merged_receivers:
-        r2 = receiving_tubes[recv_idx].od / 2.0
-        peak_depth = _compute_receiver_peak_depth(
-            inclination_angles[recv_idx], od1 / 2.0, r2,
-        )
+        if peak_depths is not None:
+            peak_depth = peak_depths[recv_idx]
+        else:
+            peak_depth = _compute_receiver_peak_depth(
+                inclination_angles[recv_idx], od1 / 2.0, receiving_tubes[recv_idx].od / 2.0,
+            )
         plunge_depth = peak_depth + HOLESAW_CLEARANCE
         passes.append(_create_cope_pass(
             inclination_angles[recv_idx], azimuths[recv_idx],
