@@ -56,13 +56,13 @@ VersaNotcher profile (from Rogue's specs and the user's tools; **D and d to be m
 |---|---|---|
 | `angle_zero` | square (perpendicular) | user's earlier measurements |
 | `angle_max` | 65° until measured (the useful limit, not the 225° of travel) | current constant; confirm |
-| `angle_step` | 2.5° (marks), numbered every 5° | Rogue |
+| `angle_step` | 2.5° (marks), numbered every 5°; 0 = square, counting up on both sides, to about 100 on one side and about 125 on the other (which is which: open) | Rogue; user's photos |
 | `offset_max` | 1 7/16 | Rogue |
-| `offset_step` | 1/8 | Rogue |
+| `offset_step` | 1/8 (big ticks every 1/2); the saw's bearing block slides, read against its line | Rogue; user's photos |
 | `tube_od_range` | 3/4 to 2 on a bend, to 2 3/8 straight | Rogue |
 | `holesaws` | 1.75 dia x 2, 3 and 4 usable depth | user |
-| `pivot_to_far_jaw` (D) | measure | user |
-| `pivot_to_near_jaw` (d) | measure | user |
+| `pivot_to_far_jaw` (D) | 5 3/8 | measured 2026-11-28 |
+| `pivot_to_near_jaw` (d) | 2 3/8 | measured 2026-11-28 |
 | `clamp_on_bend` | false | user: a bend in the jaws tilts the tube |
 
 Holesaw depth means usable depth: from the teeth to where the saw body or arbor stops the cut.
@@ -113,6 +113,16 @@ the first bend's tangent must cover both:
 
 The result reports the larger, which one governs, and the straight the tube has ("needs 6.2 at
 30°, governed by the clamp; this end has 9.5").
+
+**The saw running into the jaws.** Pushing through at an angle, the saw also travels back along the
+tube toward the jaws; a deep saw lets it travel far enough to hit them (it has happened to the user).
+The pivot sits d in front of the jaws' near face. With the saw pushed a distance s along its axis
+from the pivot, the edge of its teeth nearest the jaws is s·sin(angle) + saw radius·cos(angle)
+behind the pivot; it must stay under d. The check reports two pushes: where the cut is through,
+and where the saw would reach the jaws (or that the saw's own depth stops it first), and fails when
+the cut needs more push than the jaws allow. VersaNotcher example, 1.75 tube and saw, d = 2 3/8:
+the full 4" saw clears at 30° (about 2.25) and hits at 35° (about 2.40); the cut alone needs about
+1.0 of push at 30°. The collision model gets a test against a drawn layout before it is trusted.
 
 The angle shown is the computed angle and the nearest marks ("31.7°: between 30 and 32.5, closer
 to 32.5"), never a reading the dial can't give.
