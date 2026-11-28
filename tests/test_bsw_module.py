@@ -48,11 +48,16 @@ class TestContract:
     def test_module_meets_the_contract(self):
         manifest = check_module(bsw_module)
         assert manifest.module == 'tubefab'
-        assert [tool.name for tool in manifest.tools] == ['benders', 'bend_sheet', 'cope_template']
+        assert [tool.name for tool in manifest.tools] == [
+            'benders', 'bend_sheet', 'cope_template',
+            'bend_sheet_from_selection', 'cope_from_selection',
+        ]
 
-    def test_every_tool_is_pure(self):
+    def test_only_the_selection_tools_need_fusion(self):
         manifest = check_module(bsw_module)
-        assert all(not tool.needs_fusion for tool in manifest.tools)
+        assert {tool.name for tool in manifest.tools if tool.needs_fusion} == {
+            'bend_sheet_from_selection', 'cope_from_selection',
+        }
 
     def test_the_addin_itself_never_needs_the_contract(self):
         """Fusion loads TubeFabrication without bsw_contract; only a bridge host imports bsw_module."""

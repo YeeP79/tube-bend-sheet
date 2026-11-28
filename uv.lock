@@ -17,8 +17,8 @@ wheels = [
 
 [[package]]
 name = "buildsheet-works-bridge-contract"
-version = "0.2.0"
-source = { git = "ssh://localhost:2222/buildsheet-works/fusion-bridge.git?subdirectory=packages%2Fbsw-contract&rev=bsw-contract-v0.2.0#a8684f8f8ed59d4f9b23617466eab1fc459b05ee" }
+version = "0.4.0"
+source = { git = "ssh://localhost:2222/buildsheet-works/fusion-bridge.git?subdirectory=packages%2Fbsw-contract&rev=bsw-contract-v0.4.0#0a3d04fa63344c0a607dba15b125ce757b4ffc70" }
 dependencies = [
     { name = "jsonschema" },
 ]
@@ -491,7 +491,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "buildsheet-works-bridge-contract", git = "ssh://localhost:2222/buildsheet-works/fusion-bridge.git?subdirectory=packages%2Fbsw-contract&rev=bsw-contract-v0.2.0" },
+    { name = "buildsheet-works-bridge-contract", git = "ssh://localhost:2222/buildsheet-works/fusion-bridge.git?subdirectory=packages%2Fbsw-contract&rev=bsw-contract-v0.4.0" },
     { name = "pytest", specifier = ">=8.0" },
 ]
 

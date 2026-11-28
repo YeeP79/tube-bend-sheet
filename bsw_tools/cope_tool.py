@@ -13,12 +13,11 @@ from bsw_contract import CallContext, JsonObject, Tool
 
 from ..core.cope_math import calculate_cope
 from ..core.cope_template import apex_angle, cope_depth, generate_cope_svg
-from ..core.formatting import format_length
 from ..models.cope_data import CopePass, CopeResult, ReceivingTube
 from ..models.types import Vector3D
 from ..models.units import UnitConfig
 from .output_files import output_path
-from .units import RESULT_DECIMALS, UNITS_SCHEMA, precision_arg, unit_config
+from .units import UNITS_SCHEMA, display_length, precision_arg, unit_config
 from .values import number
 
 CM_PER_INCH = 2.54
@@ -142,11 +141,7 @@ def summarize(result: CopeResult, units: UnitConfig, precision: int) -> JsonObje
     from_inches = CM_PER_INCH * units.cm_to_unit
 
     def length(inches: float) -> JsonObject:
-        value = inches * from_inches
-        return {
-            'value': round(value, RESULT_DECIMALS),
-            'display': format_length(value, precision, units),
-        }
+        return display_length(inches * from_inches, precision, units)
 
     def cope_pass(item: CopePass) -> JsonObject:
         return {

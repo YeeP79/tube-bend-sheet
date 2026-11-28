@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.formatting import format_length
 from ..models.units import UnitConfig
 
 UNIT_NAMES = ('in', 'mm', 'cm')
@@ -67,3 +68,20 @@ def precision_arg(args: dict[str, object], units: UnitConfig) -> int:
         allowed = ', '.join(str(p) for p in units.valid_precisions)
         raise ValueError(f'precision for {units.unit_name} must be one of {allowed}, got {value!r}')
     return value
+
+
+def display_length(value: float, precision: int, units: UnitConfig) -> dict[str, object]:
+    """A length as tool results give it: the rounded number and the shop display string.
+
+    Args:
+        value: The length, in ``units``
+        precision: Display precision
+        units: The caller's units
+
+    Returns:
+        ``{"value", "display"}``
+    """
+    return {
+        'value': round(value, RESULT_DECIMALS),
+        'display': format_length(value, precision, units),
+    }

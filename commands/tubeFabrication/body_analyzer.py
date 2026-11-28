@@ -123,39 +123,11 @@ def analyze_body(
         return None
     futil.log(f"analyze_body: path extracted — {len(path.segments)} segments")
 
-    straights, bends, clr = body_path_to_straights_and_bends(path, units)
-    primary_axis, travel_direction, opposite_direction = detect_path_direction(path)
-
-    # Tube dimensions in display units
-    od_display = 2.0 * path.od_radius * units.cm_to_unit
-    wall_display: float | None = None
-    if path.id_radius is not None:
-        wall_display = (path.od_radius - path.id_radius) * units.cm_to_unit
-
-    # CLR mismatch and display values
-    clr_mismatch = not path.clr_consistent
-    clr_values_display = [c * units.cm_to_unit for c in path.clr_values]
-
-    # Detect starts/ends with bend
-    starts_with_bend = bool(
-        path.segments and path.segments[0].face_type == "bend"
-    )
-    ends_with_bend = bool(
-        path.segments and path.segments[-1].face_type == "bend"
-    )
-
-    # Detect receiving tubes
-    start_receiving: list[ReceiverHit] = []
-    end_receiving: list[ReceiverHit] = []
-
-    futil.log(
-        f"analyze_body: straights={len(straights)}, bends={len(bends)}, "
-        f"start_coped={path.start_is_coped}, end_coped={path.end_is_coped}"
-    )
-
     # Search for receiving tubes at both endpoints regardless of whether
     # the body already has cope geometry. Templates are needed before
     # cutting, so the tube won't have cope cuts yet in the typical workflow.
+    start_receiving: list[ReceiverHit] = []
+    end_receiving: list[ReceiverHit] = []
     if design is not None:
         start_receiving = detect_receiving_tubes_assembly(
             body, path.start_point, design,
@@ -170,8 +142,49 @@ def analyze_body(
             f"end={len(end_receiving)}"
         )
 
+    return analysis_from_path(
+        path, units, body.name, body,
+        start_receiving=start_receiving, end_receiving=end_receiving,
+    )
+
+
+def analysis_from_path(
+    path: BodyPathResult,
+    units: "UnitConfig",
+    body_name: str,
+    body: adsk.fusion.BRepBody | None = None,
+    start_receiving: list[ReceiverHit] | None = None,
+    end_receiving: list[ReceiverHit] | None = None,
+) -> BodyAnalysisResult:
+    """Build the analysis from an extracted path (no Fusion calls).
+
+    Args:
+        path: The body's extracted face path (cm).
+        units: Unit configuration for display conversion.
+        body_name: The body's name.
+        body: The body itself (kept for diagnostic edge sampling).
+        start_receiving: Receiving tubes found at the path start.
+        end_receiving: Receiving tubes found at the path end.
+
+    Returns:
+        The analysis, in display units.
+    """
+    straights, bends, clr = body_path_to_straights_and_bends(path, units)
+    primary_axis, travel_direction, opposite_direction = detect_path_direction(path)
+
+    # Tube dimensions in display units
+    od_display = 2.0 * path.od_radius * units.cm_to_unit
+    wall_display: float | None = None
+    if path.id_radius is not None:
+        wall_display = (path.od_radius - path.id_radius) * units.cm_to_unit
+
+    futil.log(
+        f"analyze_body: straights={len(straights)}, bends={len(bends)}, "
+        f"start_coped={path.start_is_coped}, end_coped={path.end_is_coped}"
+    )
+
     return BodyAnalysisResult(
-        body_name=body.name,
+        body_name=body_name,
         body_path=path,
         straights=straights,
         bends=bends,
@@ -181,17 +194,17 @@ def analyze_body(
         primary_axis=primary_axis,
         travel_direction=travel_direction,
         opposite_direction=opposite_direction,
-        starts_with_bend=starts_with_bend,
-        ends_with_bend=ends_with_bend,
+        starts_with_bend=bool(path.segments and path.segments[0].face_type == "bend"),
+        ends_with_bend=bool(path.segments and path.segments[-1].face_type == "bend"),
         start_is_coped=path.start_is_coped,
         end_is_coped=path.end_is_coped,
         start_point=path.start_point,
         end_point=path.end_point,
-        clr_mismatch=clr_mismatch,
-        clr_values_display=clr_values_display,
+        clr_mismatch=not path.clr_consistent,
+        clr_values_display=[c * units.cm_to_unit for c in path.clr_values],
         body=body,
-        start_receiving=start_receiving,
-        end_receiving=end_receiving,
+        start_receiving=list(start_receiving or []),
+        end_receiving=list(end_receiving or []),
     )
 
 

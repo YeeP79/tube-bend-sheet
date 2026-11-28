@@ -1,8 +1,10 @@
 """TubeFabrication's BuildsheetWorksBridge tools.
 
 Only tubefab's own logic lives here; the module machinery (Tool, Module, dispatch, the call
-context) comes from the bridge's contract package, bsw_contract. The tools are Fusion-free
-(core/, models/ and storage/profiles.py only), so the bridge server runs them with Fusion closed.
+context, the Fusion helpers) comes from the bridge's contract package, bsw_contract. The data
+tools are Fusion-free (core/, models/ and storage/profiles.py only), so the bridge server runs
+them with Fusion closed. The *_from_selection tools run inside Fusion (needs_fusion), through the
+bridge's agent; they import the add-in's command helpers (which import adsk) only when called.
 """
 
 from __future__ import annotations
@@ -11,8 +13,10 @@ from pathlib import Path
 
 from bsw_contract import Tool
 
+from .bend_sheet_selection_tool import make_bend_sheet_selection_tool
 from .bend_sheet_tool import make_bend_sheet_tool
 from .benders_tool import make_benders_tool
+from .cope_selection_tool import make_cope_selection_tool
 from .cope_tool import make_cope_tool
 
 
@@ -30,6 +34,8 @@ def build_tools(addin_root: Path) -> list[Tool]:
         make_benders_tool(resources / 'benders.json'),
         make_bend_sheet_tool(resources / 'benders.json'),
         make_cope_tool(),
+        make_bend_sheet_selection_tool(resources / 'benders.json'),
+        make_cope_selection_tool(),
     ]
 
 

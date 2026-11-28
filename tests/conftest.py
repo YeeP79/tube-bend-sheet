@@ -88,3 +88,9 @@ sys.modules['storage.profiles'] = storage.profiles
 # Import and alias test helpers module
 import TubeFabrication.tests.helpers as helpers
 sys.modules['helpers'] = helpers
+
+# A fake adsk, so the add-in's command helpers (which import adsk) can be imported and run.
+# Outside Fusion there is no real adsk, so this always installs the fake.
+import TubeFabrication.tests.fake_adsk as fake_adsk
+fake_adsk.install()
+sys.modules['fake_adsk'] = fake_adsk

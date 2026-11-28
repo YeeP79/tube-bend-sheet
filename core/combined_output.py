@@ -117,9 +117,16 @@ def _inject_css(html: str, css: str) -> str:
     return html
 
 
-def _render_cope_page(page: CopePageData, *, is_first: bool = False) -> str:
-    """Render a single cope template page as an HTML fragment."""
-    svg_raw = generate_cope_svg(
+def cope_page_svg(page: CopePageData) -> str:
+    """The 1:1 wrap template SVG for one cope page.
+
+    Args:
+        page: The page data
+
+    Returns:
+        The SVG document
+    """
+    return generate_cope_svg(
         result=page.cope_result,
         od1=page.od1,
         tube_name=page.tube_name,
@@ -129,6 +136,11 @@ def _render_cope_page(page: CopePageData, *, is_first: bool = False) -> str:
         waste_side=page.waste_side,
         notes=page.notes,
     )
+
+
+def _render_cope_page(page: CopePageData, *, is_first: bool = False) -> str:
+    """Render a single cope template page as an HTML fragment."""
+    svg_raw = cope_page_svg(page)
 
     # Strip XML declaration — not valid inside HTML
     svg_clean = re.sub(r'<\?xml[^?]*\?>\s*', '', svg_raw)

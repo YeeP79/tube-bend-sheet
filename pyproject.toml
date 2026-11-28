@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 dev = [
     # The BuildsheetWorksBridge module contract. bsw_module.py is built on it; at run time the
     # bridge host provides it, so the add-in itself (TubeFabrication.py) never needs it.
-    "buildsheet-works-bridge-contract @ git+ssh://ryanhartman@localhost:2222/buildsheet-works/fusion-bridge.git@bsw-contract-v0.2.0#subdirectory=packages/bsw-contract",
+    "buildsheet-works-bridge-contract @ git+ssh://ryanhartman@localhost:2222/buildsheet-works/fusion-bridge.git@bsw-contract-v0.4.0#subdirectory=packages/bsw-contract",
     "pytest>=8.0",
 ]
 

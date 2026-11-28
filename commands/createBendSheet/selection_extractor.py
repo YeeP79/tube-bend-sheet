@@ -6,9 +6,9 @@ from user selections in the Fusion UI.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-import adsk.core
 import adsk.fusion
 
 
@@ -28,15 +28,15 @@ class ExtractedGeometry:
 
 
 def extract_geometry(
-    selections: adsk.core.Selections,
+    entities: Sequence[object],
 ) -> ExtractedGeometry:
-    """Extract lines and arcs from Fusion selections.
+    """Extract lines and arcs from selected (or token-resolved) entities.
 
     Separates sketch entities into lines and arcs, preserving the first
     entity for document attribute storage.
 
     Args:
-        selections: Active selections from the UI
+        entities: The entities, in selection order
 
     Returns:
         ExtractedGeometry with separated lines, arcs, and first entity
@@ -45,8 +45,7 @@ def extract_geometry(
     arcs: list[adsk.fusion.SketchArc] = []
     first_entity: adsk.fusion.SketchEntity | None = None
 
-    for i in range(selections.count):
-        entity = selections.item(i).entity
+    for entity in entities:
         if first_entity is None:
             first_entity = entity
 

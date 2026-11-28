@@ -7,11 +7,12 @@ printable sheet match what the add-in produces for the same path and tooling.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 from bsw_contract import CallContext, JsonObject, Tool
 
-from ..core.bend_sheet_pipeline import BendSheetPipeline
+from ..core.bend_sheet_pipeline import BendSheetPipeline, GenerationResult
 from ..core.formatting import format_length
 from ..core.html_generator import generate_html_bend_sheet
 from ..models.bend_data import BendData, BendSheetData, StraightSection
@@ -19,7 +20,7 @@ from ..models.bend_sheet_params import BendSheetParams
 from .output_files import output_path
 from .tooling import TOOLING_ONE_OF, TOOLING_SCHEMA_PROPERTIES, Tooling, resolve_tooling
 from .values import number
-from .units import RESULT_DECIMALS, UNITS_SCHEMA, precision_arg, unit_config
+from .units import RESULT_DECIMALS, UNITS_SCHEMA, display_length, precision_arg, unit_config
 
 TRAVEL_DIRECTION = 'Start to End'
 OPPOSITE_DIRECTION = 'End to Start'
@@ -36,16 +37,33 @@ DESCRIPTION = (
     "tubefab_benders, or `die` inline."
 )
 
+SHEET_OPTION_PROPERTIES: JsonObject = {
+    'units': UNITS_SCHEMA,
+    'precision': {
+        'type': 'integer',
+        'description': 'Display precision: 0/4/8/16/32 (fraction denominator) for inches, '
+        '0/1/2/5/10 for mm and cm. Defaults to 1/16" or 0.1 mm.',
+    },
+    **TOOLING_SCHEMA_PROPERTIES,
+    'start_allowance': {
+        'type': 'number', 'minimum': 0, 'default': 0,
+        'description': 'Extra material at the START end (walked down or trimmed after).',
+    },
+    'end_allowance': {'type': 'number', 'minimum': 0, 'default': 0},
+    'add_allowance_with_grip_extension': {'type': 'boolean', 'default': False},
+    'add_allowance_with_tail_extension': {'type': 'boolean', 'default': False},
+    'html_file': {
+        'type': 'string',
+        'description': 'Write the printable sheet here (.html). A relative name goes in the '
+        "bridge's files directory.",
+    },
+}
+"""Options every bend sheet tool takes (data or selection); pair with TOOLING_ONE_OF."""
+
 INPUT_SCHEMA: JsonObject = {
     'type': 'object',
     'properties': {
-        'units': UNITS_SCHEMA,
-        'precision': {
-            'type': 'integer',
-            'description': 'Display precision: 0/4/8/16/32 (fraction denominator) for inches, '
-            '0/1/2/5/10 for mm and cm. Defaults to 1/16" or 0.1 mm.',
-        },
-        **TOOLING_SCHEMA_PROPERTIES,
+        **SHEET_OPTION_PROPERTIES,
         'straights': {
             'type': 'array',
             'minItems': 2,
@@ -70,19 +88,7 @@ INPUT_SCHEMA: JsonObject = {
                 'additionalProperties': False,
             },
         },
-        'start_allowance': {
-            'type': 'number', 'minimum': 0, 'default': 0,
-            'description': 'Extra material at the START end (walked down or trimmed after).',
-        },
-        'end_allowance': {'type': 'number', 'minimum': 0, 'default': 0},
-        'add_allowance_with_grip_extension': {'type': 'boolean', 'default': False},
-        'add_allowance_with_tail_extension': {'type': 'boolean', 'default': False},
         'component_name': {'type': 'string', 'default': 'Tube'},
-        'html_file': {
-            'type': 'string',
-            'description': 'Write the printable sheet here (.html). A relative name goes in the '
-            "bridge's files directory.",
-        },
     },
     'required': ['straights', 'bends'],
     'oneOf': TOOLING_ONE_OF,
@@ -138,7 +144,20 @@ def build_path(
     return sections, bend_data
 
 
-def _params(args: JsonObject, tooling: Tooling, precision: int) -> BendSheetParams:
+def sheet_params(
+    args: JsonObject, tooling: Tooling, precision: int, travel_reversed: bool = False
+) -> BendSheetParams:
+    """The pipeline parameters from a bend sheet tool's options.
+
+    Args:
+        args: Tool arguments (allowances and the allowance flags)
+        tooling: The resolved bender and die
+        precision: Display precision
+        travel_reversed: Run the path from its other end (selection tools)
+
+    Returns:
+        The parameters
+    """
     return BendSheetParams(
         bender_name=tooling.bender_name,
         die_name=tooling.die_name,
@@ -151,7 +170,7 @@ def _params(args: JsonObject, tooling: Tooling, precision: int) -> BendSheetPara
         start_allowance=number(args.get('start_allowance', 0.0), 'start_allowance'),
         end_allowance=number(args.get('end_allowance', 0.0), 'end_allowance'),
         precision=precision,
-        travel_reversed=False,
+        travel_reversed=travel_reversed,
         bender_notes=tooling.bender_notes,
         die_notes=tooling.die_notes,
         add_allowance_with_grip_extension=bool(args.get('add_allowance_with_grip_extension')),
@@ -204,10 +223,7 @@ def summarize(data: BendSheetData) -> JsonObject:
     units = data.units
 
     def length(value: float) -> JsonObject:
-        return {
-            'value': round(value, RESULT_DECIMALS),
-            'display': format_length(value, data.precision, units),
-        }
+        return display_length(value, data.precision, units)
 
     return {
         'units': units.unit_name,
@@ -236,6 +252,47 @@ def summarize(data: BendSheetData) -> JsonObject:
     }
 
 
+def sheet_data(result: GenerationResult) -> BendSheetData:
+    """The sheet data of a successful generation.
+
+    Args:
+        result: The pipeline's result
+
+    Returns:
+        The sheet data
+
+    Raises:
+        ValueError: With the pipeline's error and suggestion, when generation failed
+    """
+    if not result.success or result.data is None:
+        hint = f' {result.suggestion}' if result.suggestion else ''
+        raise ValueError(f'{result.error}{hint}')
+    return result.data
+
+
+def write_html(
+    args: JsonObject, ctx: CallContext, render: Callable[[], str], what: str
+) -> str | None:
+    """Write the printable page when ``html_file`` is given.
+
+    Args:
+        args: Tool arguments (``html_file``, optional)
+        ctx: The call context (its files directory takes a relative name)
+        render: Builds the HTML; called only when a file is wanted
+        what: What the page is, for the log line
+
+    Returns:
+        The path written, or None when no file was asked for
+    """
+    requested = args.get('html_file')
+    if not isinstance(requested, str):
+        return None
+    path = output_path(requested, ctx.files_dir, '.html')
+    path.write_text(render(), encoding='utf-8')
+    ctx.log(f'{what} written to {path}')
+    return str(path)
+
+
 def make_bend_sheet_tool(profiles_path: Path) -> Tool:
     """Build the tool.
 
@@ -253,21 +310,15 @@ def make_bend_sheet_tool(profiles_path: Path) -> Tool:
         straights, bends = build_path(args.get('straights'), args.get('bends'), tooling.clr)
         result = BendSheetPipeline(units).generate_from_data(
             straights, bends, tooling.clr, False, [tooling.clr],
-            _params(args, tooling, precision),
+            sheet_params(args, tooling, precision),
             str(args.get('component_name', 'Tube')),
             TRAVEL_DIRECTION, OPPOSITE_DIRECTION, False, False,
         )
-        if not result.success or result.data is None:
-            hint = f' {result.suggestion}' if result.suggestion else ''
-            raise ValueError(f'{result.error}{hint}')
-        summary = summarize(result.data)
-        requested = args.get('html_file')
-        summary['html_file'] = None
-        if isinstance(requested, str):
-            path = output_path(requested, ctx.files_dir, '.html')
-            path.write_text(generate_html_bend_sheet(result.data), encoding='utf-8')
-            ctx.log(f'bend sheet written to {path}')
-            summary['html_file'] = str(path)
+        data = sheet_data(result)
+        summary = summarize(data)
+        summary['html_file'] = write_html(
+            args, ctx, lambda: generate_html_bend_sheet(data), 'bend sheet'
+        )
         return summary
 
     return Tool(

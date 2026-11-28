@@ -74,18 +74,7 @@ def generate_cope_svg(
     """
     circumference = math.pi * od1
 
-    # Reflect for the outside-surface template wrapping convention.
-    # The formula computes angles CW from the cope end, but a printed
-    # template wrapped around a tube (printed side out) has left-to-right
-    # going CCW from the cope end.  Reflecting corrects for this so the
-    # physical cope matches the Fusion model.
-    profile = _reflect_profile(list(result.z_profile)) if result.z_profile else []
-
-    # The saddle formula measures z from the receiver's axis crossing, so a
-    # larger receiver leaves a floor under the whole curve.  The bend sheet
-    # cut length runs to the cope's long point, so measure depth from there.
-    z_floor = min(profile) if profile else 0.0
-    profile = [z - z_floor for z in profile]  # max(profile) == cope_depth()
+    profile = printed_profile(result)  # max(profile) == cope_depth()
 
     # Rotate so the template seam (left/right paper edge) falls in the
     # widest gap between the dashed REF / 90° / APEX lines.
@@ -292,6 +281,34 @@ def _mark_vs_apex_hint(result: CopeResult, rotation_mark: float) -> str:
     if diff <= _OPPOSITE_TOLERANCE_DEG:
         return " (directly opposite the template APEX line)"
     return ""
+
+
+def printed_profile(result: CopeResult) -> list[float]:
+    """The cut depth around the tube as the template prints it, one value per degree.
+
+    Index d is d degrees from REF going left to right on the wrapped template
+    (before the seam rotation), and each value is the depth from the cope's
+    long point (the tube end), so the minimum is 0 and the maximum is
+    cope_depth().
+
+    The saddle formula indexes its z-profile CW from the cope end; a template
+    wrapped printed side out runs CCW, so the profile is reflected
+    (d -> (360-d) % 360) so the physical cope matches the model.  The formula
+    measures z from the receiver's axis crossing, so a larger receiver leaves
+    a floor under the curve; the bend sheet cut length runs to the long point,
+    so depth is measured from there.
+
+    Args:
+        result: The cope calculation.
+
+    Returns:
+        The printed profile (empty when the result has no profile).
+    """
+    if not result.z_profile:
+        return []
+    profile = _reflect_profile(list(result.z_profile))
+    z_floor = min(profile)
+    return [z - z_floor for z in profile]
 
 
 def cope_depth(z_profile: list[float]) -> float:

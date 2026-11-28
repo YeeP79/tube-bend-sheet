@@ -20,12 +20,13 @@ from ...storage import ProfileManager
 from ...storage.tubes import TubeManager
 from ...core import format_length
 from ...core.combined_output import generate_combined_document
-from ...core.cope_path import apply_end_length_adjustments
 
 from ..createBendSheet.bend_sheet_generator import BendSheetGenerator
 from ..createBendSheet.input_parser import InputParser
 
-from .body_analyzer import analyze_body, build_cope_pages, BodyAnalysisResult
+from ..shared.body_selection import body_from_entity
+from .body_analyzer import analyze_body, BodyAnalysisResult
+from .fabrication import generate_tube_fabrication
 from .dialog_builder import TubeFabDialogBuilder
 
 app: adsk.core.Application = adsk.core.Application.get()
@@ -287,9 +288,6 @@ def command_execute(args: adsk.core.CommandEventArgs) -> None:
         tube_id_map = _dialog_builder.get_tube_id_map() if _dialog_builder else None
         params = parser.parse(_profile_manager, _tube_manager, tube_id_map)
 
-        # Get direction (index 0 = natural, index 1 = reversed)
-        travel_reversed = params.travel_reversed
-
         # Read template layout dropdown
         layout_input = adsk.core.DropDownCommandInput.cast(
             inputs.itemById("template_layout")
@@ -301,55 +299,12 @@ def command_execute(args: adsk.core.CommandEventArgs) -> None:
 
         # Cope pages first: each coped end's straight is lengthened/trimmed
         # so the tube ends at the cope's long point (the template TUBE END).
-        cope_pages = build_cope_pages(_analysis, units, waste_side=waste_side)
-        straights = apply_end_length_adjustments(
-            _analysis.straights,
-            start_adjustment=next(
-                (p.length_adjustment for p in cope_pages if p.path_end == "start"), None,
-            ),
-            end_adjustment=next(
-                (p.length_adjustment for p in cope_pages if p.path_end == "end"), None,
-            ),
+        fabrication = generate_tube_fabrication(
+            _analysis, units, params,
+            BendSheetGenerator(units, _tube_manager), waste_side=waste_side,
         )
-        bends = _analysis.bends
-        starts_with_arc = _analysis.starts_with_bend
-        ends_with_arc = _analysis.ends_with_bend
-
-        if travel_reversed:
-            straights = straights[::-1]
-            bends = bends[::-1]
-            starts_with_arc, ends_with_arc = ends_with_arc, starts_with_arc
-            travel_direction = (
-                f"{_analysis.travel_direction} to {_analysis.opposite_direction}"
-            )
-            opposite_direction = (
-                f"{_analysis.opposite_direction} to {_analysis.travel_direction}"
-            )
-            # Match bend sheet direction
-            cope_pages.reverse()
-        else:
-            travel_direction = (
-                f"{_analysis.opposite_direction} to {_analysis.travel_direction}"
-            )
-            opposite_direction = (
-                f"{_analysis.travel_direction} to {_analysis.opposite_direction}"
-            )
-
-        # Generate bend sheet data
-        generator = BendSheetGenerator(units, _tube_manager)
-        result = generator.generate_from_data(
-            straights=straights,
-            bends=bends,
-            clr=_analysis.clr,
-            clr_mismatch=_analysis.clr_mismatch,
-            clr_values=_analysis.clr_values_display,
-            params=params,
-            component_name=_analysis.body_name,
-            travel_direction=travel_direction,
-            opposite_direction=opposite_direction,
-            starts_with_arc=starts_with_arc,
-            ends_with_arc=ends_with_arc,
-        )
+        result = fabrication.result
+        cope_pages = fabrication.cope_pages
 
         if not result.success:
             error_msg = result.error
@@ -428,22 +383,11 @@ def command_destroy(args: adsk.core.CommandEventArgs) -> None:
 
 
 def _get_selected_body() -> adsk.fusion.BRepBody | None:
-    """Get the first selected BRepBody (or body from selected face/edge)."""
+    """Get the body the first selected entity stands for (see body_from_entity)."""
     sel = ui.activeSelections
     if sel.count == 0:
         return None
-
-    entity = sel.item(0).entity
-
-    if isinstance(entity, adsk.fusion.BRepBody):
-        return entity
-    if isinstance(entity, (adsk.fusion.BRepFace, adsk.fusion.BRepEdge)):
-        return entity.body
-    if isinstance(entity, adsk.fusion.Occurrence):
-        comp = entity.component
-        if comp.bRepBodies.count > 0:
-            return comp.bRepBodies.item(0)
-    return None
+    return body_from_entity(sel.item(0).entity)
 
 
 def _sanitize_filename(name: str | None) -> str:

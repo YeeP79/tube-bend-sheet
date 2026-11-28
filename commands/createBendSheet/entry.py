@@ -23,6 +23,7 @@ from .dialog_builder import BendSheetDialogBuilder
 from .input_parser import InputParser
 from .selection_validator import SelectionValidator
 from .bend_sheet_generator import BendSheetGenerator
+from .selection_sheet import generate_sketch_sheet
 from .bend_sheet_display import BendSheetDisplay
 from ...lib.custom_events import CustomEventService
 
@@ -341,48 +342,9 @@ def command_execute(args: adsk.core.CommandEventArgs) -> None:
         tube_id_map = _dialog_builder.get_tube_id_map() if _dialog_builder else None
         params = parser.parse(_profile_manager, _tube_manager, tube_id_map)
 
-        # Get path info, handling direction reversal
-        ordered_path = selection_result.ordered_path
-        starts_with_arc = selection_result.starts_with_arc
-        ends_with_arc = selection_result.ends_with_arc
-        start_point = selection_result.start_point
-
-        if params.travel_reversed:
-            ordered_path = ordered_path[::-1]
-            start_point = selection_result.end_point
-            starts_with_arc, ends_with_arc = ends_with_arc, starts_with_arc
-            # Full label: "Front to Back" (current to opposite)
-            travel_direction = (
-                f"{selection_result.travel_direction} to "
-                f"{selection_result.opposite_direction}"
-            )
-            opposite_direction = (
-                f"{selection_result.opposite_direction} to "
-                f"{selection_result.travel_direction}"
-            )
-        else:
-            # Full label: "Back to Front" (opposite to current)
-            travel_direction = (
-                f"{selection_result.opposite_direction} to "
-                f"{selection_result.travel_direction}"
-            )
-            opposite_direction = (
-                f"{selection_result.travel_direction} to "
-                f"{selection_result.opposite_direction}"
-            )
-
-        # Generate bend sheet data
+        # Generate bend sheet data (handles direction reversal)
         generator = BendSheetGenerator(units, _tube_manager)
-        result = generator.generate(
-            ordered_path=ordered_path,
-            start_point=start_point,
-            params=params,
-            component_name=selection_result.component_name,
-            travel_direction=travel_direction,
-            opposite_direction=opposite_direction,
-            starts_with_arc=starts_with_arc,
-            ends_with_arc=ends_with_arc,
-        )
+        result = generate_sketch_sheet(selection_result, params, generator).result
 
         if not result.success:
             error_msg = result.error

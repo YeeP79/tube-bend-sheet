@@ -6,6 +6,7 @@ classes for geometry extraction, path building, and direction normalization.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import adsk.core
@@ -73,13 +74,7 @@ class SelectionValidator:
         self,
         selections: adsk.core.Selections,
     ) -> SelectionResult:
-        """Validate selection and extract geometry.
-
-        Orchestrates the complete validation workflow:
-        1. Check minimum selection count
-        2. Extract geometry from selections
-        3. Build ordered path from geometry
-        4. Normalize path direction for consistent UI
+        """Validate the active selection and extract geometry.
 
         Args:
             selections: Active selections from the UI
@@ -87,8 +82,29 @@ class SelectionValidator:
         Returns:
             SelectionResult with validation status and geometry data
         """
+        entities = [selections.item(i).entity for i in range(selections.count)]
+        return self.validate_entities(entities)
+
+    def validate_entities(
+        self,
+        entities: Sequence[object],
+    ) -> SelectionResult:
+        """Validate selected (or token-resolved) entities and extract geometry.
+
+        Orchestrates the complete validation workflow:
+        1. Check minimum selection count
+        2. Extract geometry from the entities
+        3. Build ordered path from geometry
+        4. Normalize path direction for consistent UI
+
+        Args:
+            entities: The sketch entities, in selection order
+
+        Returns:
+            SelectionResult with validation status and geometry data
+        """
         # 1. Check minimum selection count
-        if selections.count < self.MIN_SELECTION_COUNT:
+        if len(entities) < self.MIN_SELECTION_COUNT:
             return SelectionResult(
                 is_valid=False,
                 error_message=(
@@ -98,8 +114,8 @@ class SelectionValidator:
                 ),
             )
 
-        # 2. Extract geometry from selections
-        geometry = extract_geometry(selections)
+        # 2. Extract geometry from the entities
+        geometry = extract_geometry(entities)
 
         # Detect CLR from first arc
         detected_clr: float = 0.0
