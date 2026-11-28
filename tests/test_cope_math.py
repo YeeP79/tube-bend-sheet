@@ -22,7 +22,7 @@ from core.cope_math import (
 )
 from core.geometry import ZeroVectorError, dot_product, magnitude
 from core.tolerances import MIN_COPE_INCLINATION_DEG
-from models.cope_data import CopePass, ReceivingTube
+from models.cope_data import CopePass, CopeResult, ReceivingTube
 
 
 # ---------------------------------------------------------------------------
@@ -1668,6 +1668,36 @@ class TestOffsetJoints:
         # crossing is 2.0 ahead of the end; the long point is min(z) behind it
         assert placed.long_point == pytest.approx(2.0 - min(plain.z_profile), abs=1e-9)
         assert placed.passes[0].axis_offset == 0.0
+
+    @staticmethod
+    def _tangent_joint(deg: int, sign: float, offset: float) -> CopeResult:
+        """A 1.75 tube meeting a 3.5 axle with its side tangent to it: 0.875 + |offset| = 1.75."""
+        a = math.radians(deg)
+        v1 = (0.0, sign * math.cos(a), math.sin(a))
+        n = (0.0, -v1[2], v1[1])  # perpendicular to the tube and the axle
+        return calculate_cope(
+            v1, 1.75, [ReceivingTube((1.0, 0.0, 0.0), 3.5, "axle", (2.0, offset * n[1], offset * n[2]))],
+            (1.0, 0.0, 0.0), tube_point=(0.0, -3.0 * v1[1], -3.0 * v1[2]),
+        )
+
+    @pytest.mark.parametrize("deg", range(5, 90, 5))
+    @pytest.mark.parametrize("sign", [1.0, -1.0])
+    @pytest.mark.parametrize("offset", [0.875, -0.875])
+    def test_exactly_tangent_side_is_not_overhang(self, deg: int, sign: float, offset: float) -> None:
+        """v31's ram mounts are tangent to the axle: the side line touches it at one point.
+        Float noise used to call it a miss at some angles (a false 1-degree overhang)."""
+        result = self._tangent_joint(deg, sign, offset)
+        assert result.overhang_degrees == []
+        assert not any("runs past the side" in w for w in result.warnings)
+
+    def test_tangent_mirror_images_agree(self) -> None:
+        plus, minus = self._tangent_joint(60, 1.0, 0.875), self._tangent_joint(60, 1.0, -0.875)
+        assert plus.z_profile == pytest.approx([minus.z_profile[(360 - d) % 360] for d in range(360)], abs=1e-9)
+
+    def test_a_real_miss_past_tangency_is_still_overhang(self) -> None:
+        """1e-6 past tangent is far above float noise (about 1e-9 of the radius)."""
+        result = self._tangent_joint(60, 1.0, 0.875 + 1e-6)
+        assert result.overhang_degrees == [90]
 
     def test_tube_runs_past_the_side(self) -> None:
         """Offset nearly the sum of radii: most of the tube misses, which is overhang."""

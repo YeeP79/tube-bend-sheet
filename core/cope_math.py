@@ -32,6 +32,7 @@ from .tolerances import (
     MAX_HOLESAW_DEPTH,
     MAX_NOTCHER_ANGLE,
     MIN_COPE_INCLINATION_DEG,
+    TANGENT_RELATIVE_TOLERANCE,
     VALLEY_DEPTH_OD_RATIO,
 )
 
@@ -453,8 +454,13 @@ def _receiver_depth(
     quad_b = 2.0 * (dot_product(rel, v1) - rel_w * c)
     quad_c = dot_product(rel, rel) - rel_w * rel_w - g.radius * g.radius
     discriminant = quad_b * quad_b - 4.0 * quad_a * quad_c
-    if discriminant < 0.0:
+    # quad_c cancels |rel|^2 against R^2 near tangency: the noise scales with those terms
+    scale = quad_b * quad_b + 4.0 * quad_a * (dot_product(rel, rel) + g.radius * g.radius)
+    noise = TANGENT_RELATIVE_TOLERANCE * scale
+    if discriminant < -noise:
         return None
+    if discriminant <= noise:
+        discriminant = 0.0  # tangent: the line touches the receiver at one point
     entry = (-quad_b - math.sqrt(discriminant)) / (2.0 * quad_a)
     return g.datum_shift - entry
 

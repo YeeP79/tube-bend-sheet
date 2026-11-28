@@ -107,3 +107,9 @@ SKETCH_ENDPOINT_TOLERANCE_CM: float = 0.05
 # fraction of the incoming OD gets an offset-joint warning (0.001 x 1.75" OD
 # = 0.002"): below that the joint is a crossing for any notcher setup.
 AXIS_OFFSET_REPORT_RATIO: float = 0.001
+
+# A surface line whose discriminant against a receiver is negative by less than
+# this fraction of the terms it is computed from is tangent, not a miss: float
+# noise around an exact tangency (a tube designed tangent to its receiver).
+# For a 1.75" receiver that is a distance error of about 1e-9 of its radius.
+TANGENT_RELATIVE_TOLERANCE: float = 1e-9
