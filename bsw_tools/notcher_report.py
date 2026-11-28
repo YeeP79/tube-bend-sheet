@@ -38,7 +38,8 @@ NOTCHER_PROPERTIES: JsonObject = {
 
 
 def find_notcher(path: Path, key: str, ctx: CallContext) -> Notcher:
-    """The notcher profile with this id or name (names match without regard to case).
+    """The notcher profile with this id or name: the whole name or a part that matches only one
+    profile, without regard to case.
 
     Args:
         path: The notchers.json file.
@@ -58,7 +59,12 @@ def find_notcher(path: Path, key: str, ctx: CallContext) -> Notcher:
     for notcher in notchers:
         if notcher.id == key or notcher.name.casefold() == wanted:
             return notcher
+    partial = [n for n in notchers if wanted and wanted in n.name.casefold()]
+    if len(partial) == 1:
+        return partial[0]
     known = ', '.join(f'{n.name} ({n.id})' for n in notchers) or 'none'
+    if partial:
+        raise ValueError(f'{key!r} matches more than one notcher profile: {known}')
     raise ValueError(f'no notcher profile {key!r}; profiles: {known}')
 
 

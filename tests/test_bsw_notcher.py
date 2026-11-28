@@ -104,6 +104,21 @@ class TestCopeTemplateNotcher:
         assert any('of straight tube behind the cut' in problem
                    for s in notcher['passes'][0]['setups'] for problem in s['problems'])
 
+    def test_part_of_the_name(self, tmp_path: Path) -> None:
+        assert _cope(tmp_path, notcher='versanotcher')['notcher']['ok']
+
+    def test_part_matching_two_profiles(self, tmp_path: Path) -> None:
+        import json
+        data = json.loads(NOTCHERS.read_text(encoding='utf-8'))
+        twin = dict(data['notchers'][0], id='twin', name='Rogue Fabrication VersaNotcher XL')
+        data['notchers'].append(twin)
+        path = tmp_path / 'notchers.json'
+        path.write_text(json.dumps(data), encoding='utf-8')
+        with pytest.raises(ValueError, match='matches more than one'):
+            make_cope_tool(path).handler(_cope_args(notcher='versanotcher'), _ctx(tmp_path))
+        assert make_cope_tool(path).handler(  # the whole name still picks one
+            _cope_args(notcher='Rogue Fabrication VersaNotcher'), _ctx(tmp_path))['notcher']['ok']
+
     def test_unknown_notcher(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="no notcher profile 'Baileigh'.*VersaNotcher"):
             _cope(tmp_path, notcher='Baileigh')
