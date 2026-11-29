@@ -36,7 +36,9 @@ def build_tools(addin_root: Path) -> list[Tool]:
         make_notchers_tool(resources / 'notchers.json'),
         make_bend_sheet_tool(resources / 'benders.json'),
         make_cope_tool(resources / 'notchers.json'),
-        make_bend_sheet_selection_tool(resources / 'benders.json'),
+        make_bend_sheet_selection_tool(
+            resources / 'benders.json', notchers_path=resources / 'notchers.json',
+        ),
         make_cope_selection_tool(notchers_path=resources / 'notchers.json'),
     ]
 

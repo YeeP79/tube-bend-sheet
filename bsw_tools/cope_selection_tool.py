@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 from bsw_contract import CallContext, JsonObject, Tool
 
 from ..core.combined_output import CopePageData, cope_page_svg
-from ..core.cope_path import straight_behind_cope
 from ..core.cope_template import printed_profile
 from ..models.units import UnitConfig
 from .cope_tool import CM_PER_INCH, summarize
@@ -117,14 +116,9 @@ def _write_svgs(requested: str, pages: list[CopePageData], ctx: CallContext) -> 
 
 def _available_straight(analysis: BodyAnalysisResult, page: CopePageData) -> float | None:
     """Straight tube from this end's long point to the first bend's tangent (inches)."""
-    at_start = page.path_end == 'start'
-    return straight_behind_cope(
-        [straight.length for straight in analysis.straights],
-        has_bends=bool(analysis.bends),
-        end_in_bend=analysis.starts_with_bend if at_start else analysis.ends_with_bend,
-        path_end=page.path_end,
-        long_point_adjustment=page.length_adjustment,
-    )
+    from ..commands.tubeFabrication.fabrication import available_straight_inches
+
+    return available_straight_inches(page, analysis, UnitConfig.from_unit_name(TEMPLATE_UNITS))
 
 
 def _strip_name(requested: str, letter: str) -> str:

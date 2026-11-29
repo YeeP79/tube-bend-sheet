@@ -104,6 +104,32 @@ def generate_tube_fabrication(
     return TubeFabrication(result, travel, opposite, cope_pages)
 
 
+def available_straight_inches(
+    page: CopePageData, analysis: BodyAnalysisResult, units: UnitConfig,
+) -> float | None:
+    """Straight tube from a coped end's long point back to the first bend, in inches.
+
+    Args:
+        page: The end's cope page (its length change is in ``units``).
+        analysis: The body analysis, in ``units``.
+        units: The analysis's units.
+
+    Returns:
+        The length in inches; None for a tube with no bends (all straight).
+    """
+    at_start = page.path_end == "start"
+    straight = straight_behind_cope(
+        [section.length for section in analysis.straights],
+        has_bends=bool(analysis.bends),
+        end_in_bend=analysis.starts_with_bend if at_start else analysis.ends_with_bend,
+        path_end=page.path_end,
+        long_point_adjustment=page.length_adjustment,
+    )
+    if straight is None:
+        return None
+    return straight * UnitConfig.from_unit_name(COPE_UNITS).cm_to_unit / units.cm_to_unit
+
+
 def attach_notcher_sheets(
     cope_pages: list[CopePageData],
     analysis: BodyAnalysisResult,
@@ -125,22 +151,12 @@ def attach_notcher_sheets(
     """
     count = 0
     inches = UnitConfig.from_unit_name(COPE_UNITS)
-    to_inches = inches.cm_to_unit / units.cm_to_unit
-    lengths = [straight.length for straight in analysis.straights]
     for page in cope_pages:
-        at_start = page.path_end == "start"
-        straight = straight_behind_cope(
-            lengths,
-            has_bends=bool(analysis.bends),
-            end_in_bend=analysis.starts_with_bend if at_start else analysis.ends_with_bend,
-            path_end=page.path_end,
-            long_point_adjustment=page.length_adjustment,
-        )
         page.notcher_sheets = notcher_sheets(
             page.cope_result, notcher, result_units=inches, units=units, precision=precision,
             tube_od=page.od1,
             receiver_ods={tube.name: tube.od for tube in page.receiving},
-            available_straight=None if straight is None else straight * to_inches,
+            available_straight=available_straight_inches(page, analysis, units),
             title=f"{page.tube_name} - {page.end_label}",
         )
         count += len(page.notcher_sheets)

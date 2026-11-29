@@ -8,13 +8,16 @@ BendSheetGenerator). Both end in the shared BendSheetPipeline and summarize like
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from bsw_contract import CallContext, JsonObject, Tool
 
 from ..core.bend_sheet_pipeline import BendSheetPipeline, GenerationResult
 from ..core.combined_output import CopePageData, generate_combined_document
 from ..models.bend_sheet_params import BendSheetParams
+from ..models.notcher import Notcher
 from ..models.units import UnitConfig
 from .bend_sheet_tool import (
     SHEET_OPTION_PROPERTIES,
@@ -32,16 +35,22 @@ from .selection import (
     require_analysis,
     tooling_warnings,
 )
+from .notcher_report import find_notcher, notcher_report
 from .tooling import TOOLING_ONE_OF, resolve_tooling
 from .units import display_length, precision_arg, unit_config
+
+if TYPE_CHECKING:
+    from ..commands.tubeFabrication.body_analyzer import BodyAnalysisResult
 
 DESCRIPTION = (
     "Bend sheet for a tube in the open Fusion design: pick one tube body (or a sketch path's "
     "lines and arcs) by token from fusion_bodies, or use the active selection. Same pipelines "
     "as the add-in's Tube Fabrication / Create Bend Sheet commands, same result as "
     "tubefab_bend_sheet. For a body, each coped end's straight runs to its cope's long point "
-    "(receiving tubes must be visible); cope_ends reports each change. Read-only: never changes "
-    "the design or the selection."
+    "(receiving tubes must be visible); cope_ends reports each change. With notcher, each cope "
+    "template in html_file is followed by its notcher setup sheet and each cope end carries its "
+    "notcher check; without it, wrap templates only. Read-only: never changes the design or the "
+    "selection."
 )
 
 INPUT_SCHEMA: JsonObject = {
@@ -53,6 +62,13 @@ INPUT_SCHEMA: JsonObject = {
             'type': 'boolean',
             'default': False,
             'description': 'Run the sheet from the other end (travel_direction says which way).',
+        },
+        'notcher': {
+            'type': 'string',
+            'description': 'Body only: a notcher profile, by id or name (tubefab_notchers). Adds '
+            "each cope's notcher setup sheet after its wrap template in html_file, and each "
+            "cope end's notcher check (as tubefab_cope_from_selection). Omit for wrap templates "
+            'only.',
         },
         'adjust_for_copes': {
             'type': 'boolean',
@@ -66,10 +82,21 @@ INPUT_SCHEMA: JsonObject = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class _BodySheet:
+    result: GenerationResult
+    travel: str
+    pages: list[CopePageData]
+    source: JsonObject
+    clr: float
+    od: float
+    analysis: BodyAnalysisResult
+
+
 def _body_sheet(
     picked: Picked, access: FusionAccess, units: UnitConfig, params: BendSheetParams,
     adjust: bool,
-) -> tuple[GenerationResult, str, list[CopePageData], JsonObject, float, float | None]:
+) -> _BodySheet:
     from ..commands.tubeFabrication.fabrication import generate_tube_fabrication
 
     body = picked.body
@@ -79,9 +106,9 @@ def _body_sheet(
     fabrication = generate_tube_fabrication(
         analysis, units, params, BendSheetPipeline(units), adjust_for_copes=adjust,
     )
-    return (
+    return _BodySheet(
         fabrication.result, fabrication.travel_direction, fabrication.cope_pages,
-        body_source(body, analysis), analysis.clr, analysis.od,
+        body_source(body, analysis), analysis.clr, analysis.od, analysis,
     )
 
 
@@ -122,14 +149,35 @@ def _cope_end(page: CopePageData, precision: int, units: UnitConfig) -> JsonObje
     }
 
 
+def _attach_notcher(
+    sheet: _BodySheet, notcher: Notcher, units: UnitConfig, precision: int,
+    ends: list[JsonObject], ctx: CallContext,
+) -> None:
+    """Each cope page's notcher sheets (for the HTML) and each end's notcher check."""
+    from ..commands.tubeFabrication.fabrication import (
+        attach_notcher_sheets,
+        available_straight_inches,
+    )
+
+    attach_notcher_sheets(sheet.pages, sheet.analysis, notcher, units, precision)
+    for page, end in zip(sheet.pages, ends, strict=True):
+        end['notcher'] = notcher_report(
+            page.cope_result, notcher, units=units, precision=precision, tube_od_in=page.od1,
+            receiver_ods_in={tube.name: tube.od for tube in page.receiving},
+            available_straight_in=available_straight_inches(page, sheet.analysis, units),
+            title=f'{page.tube_name} - {page.end_label}', strip_file=None, ctx=ctx,
+        )
+
+
 def make_bend_sheet_selection_tool(
-    profiles_path: Path, access: FusionAccess | None = None
+    profiles_path: Path, access: FusionAccess | None = None, notchers_path: Path | None = None,
 ) -> Tool:
     """Build the tool.
 
     Args:
         profiles_path: benders.json, read only when a die_id is given
         access: How to reach Fusion (the real application and analysis by default)
+        notchers_path: The notchers.json file, for the notcher option (None: not offered)
 
     Returns:
         The tool
@@ -142,13 +190,22 @@ def make_bend_sheet_selection_tool(
         tooling = resolve_tooling(args, units, profiles_path)
         params = sheet_params(args, tooling, precision, travel_reversed=args.get('reverse') is True)
         picked = pick(fusion, args)
+        notcher_key = args.get('notcher')
+        notcher: Notcher | None = None
+        if isinstance(notcher_key, str):
+            if notchers_path is None:
+                raise ValueError('no notcher profiles are available here')
+            if picked.body is None:
+                raise ValueError('notcher needs a tube body: a sketch path has no copes')
+            notcher = find_notcher(notchers_path, notcher_key, ctx)
         pages: list[CopePageData] = []
         model_od: float | None = None
+        body_sheet: _BodySheet | None = None
         if picked.body is not None:
             adjust = args.get('adjust_for_copes', True) is not False
-            result, travel, pages, source, model_clr, model_od = _body_sheet(
-                picked, fusion, units, params, adjust,
-            )
+            body_sheet = _body_sheet(picked, fusion, units, params, adjust)
+            result, travel, pages = body_sheet.result, body_sheet.travel, body_sheet.pages
+            source, model_clr, model_od = body_sheet.source, body_sheet.clr, body_sheet.od
         else:
             result, travel, source, model_clr = _sketch_sheet(picked, units, params)
         data = sheet_data(result)
@@ -159,7 +216,10 @@ def make_bend_sheet_selection_tool(
         ]
         summary['source'] = source
         summary['travel_direction'] = travel
-        summary['cope_ends'] = [_cope_end(page, precision, units) for page in pages]
+        ends = [_cope_end(page, precision, units) for page in pages]
+        if notcher is not None and body_sheet is not None:
+            _attach_notcher(body_sheet, notcher, units, precision, ends, ctx)
+        summary['cope_ends'] = ends
         summary['html_file'] = write_html(
             args, ctx, lambda: generate_combined_document(data, pages), 'bend sheet'
         )

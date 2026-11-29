@@ -258,3 +258,52 @@ class TestMetricDesignCopes:
         (notcher,), _ = read_notchers(NOTCHERS)
         assert attach_notcher_sheets(pages, analysis, notcher, UnitConfig.from_unit_name('mm'), 1) == 1
         assert '44.5mm holesaw' in pages[0].notcher_sheets[0]
+
+
+from TubeFabrication.bsw_tools.bend_sheet_selection_tool import (  # noqa: E402
+    make_bend_sheet_selection_tool,
+)
+from TubeFabrication.tests.test_bsw_selection import (  # noqa: E402,F401  # profiles is a fixture
+    V31_OPTIONS,
+    World,
+    profiles,
+    v31_sketch,
+)
+
+
+class TestBendSheetNotcher:
+    """tubefab_bend_sheet_from_selection: notcher sheets in the printable page, or not."""
+
+    def _sheet(self, profiles: Path, tmp_path: Path, world: World | None = None, **kw: object) -> Any:
+        world = world or tee_world(receiver_od=1.75)
+        tool = make_bend_sheet_selection_tool(profiles, world.access(), NOTCHERS)
+        return tool.handler({**V31_OPTIONS, 'html_file': 'brace.html', **kw}, _ctx(tmp_path))
+
+    def test_with_notcher_each_template_is_followed_by_its_sheet(self, profiles: Path, tmp_path: Path) -> None:
+        result = self._sheet(profiles, tmp_path, notcher='VersaNotcher')
+        (end,) = result['cope_ends']
+        assert end['notcher']['ok'] and end['notcher']['passes'][0]['saw']['id'] == 'hs175x2'
+        html = Path(result['html_file']).read_text(encoding='utf-8')
+        template, sheet = html.index('Cope Template'), html.index('Notcher setup: Rogue Fabrication VersaNotcher')
+        assert template < sheet
+        assert html.count('class="cope-page notcher-page"') == 1
+
+    def test_without_notcher_wrap_templates_only(self, profiles: Path, tmp_path: Path) -> None:
+        result = self._sheet(profiles, tmp_path)
+        assert 'notcher' not in result['cope_ends'][0]
+        assert 'Notcher setup' not in Path(result['html_file']).read_text(encoding='utf-8')
+
+    def test_sketch_path_has_no_copes_for_a_notcher(self, profiles: Path, tmp_path: Path) -> None:
+        world = World()
+        world.select(*v31_sketch())
+        with pytest.raises(ValueError, match='needs a tube body'):
+            self._sheet(profiles, tmp_path, world=world, notcher='VersaNotcher')
+
+    def test_unknown_notcher(self, profiles: Path, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match='no notcher profile'):
+            self._sheet(profiles, tmp_path, notcher='Baileigh')
+
+    def test_no_profiles_here(self, profiles: Path, tmp_path: Path) -> None:
+        tool = make_bend_sheet_selection_tool(profiles, tee_world(receiver_od=1.75).access())
+        with pytest.raises(ValueError, match='no notcher profiles'):
+            tool.handler({**V31_OPTIONS, 'notcher': 'VersaNotcher'}, _ctx(tmp_path))
