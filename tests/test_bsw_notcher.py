@@ -263,24 +263,34 @@ class TestMetricDesignCopes:
 from TubeFabrication.bsw_tools.bend_sheet_selection_tool import (  # noqa: E402
     make_bend_sheet_selection_tool,
 )
-from TubeFabrication.tests.test_bsw_selection import (  # noqa: E402,F401  # profiles is a fixture
+from TubeFabrication.tests.test_bsw_selection import (  # noqa: E402
+    JD2,
     V31_OPTIONS,
     World,
-    profiles,
     v31_sketch,
 )
+
+
+@pytest.fixture
+def benders(tmp_path: Path) -> Path:
+    """A benders.json with the JD2 1.75 die the v31 options name."""
+    import json
+
+    path = tmp_path / 'benders.json'
+    path.write_text(json.dumps({'version': '1.0', 'benders': [JD2]}), encoding='utf-8')
+    return path
 
 
 class TestBendSheetNotcher:
     """tubefab_bend_sheet_from_selection: notcher sheets in the printable page, or not."""
 
-    def _sheet(self, profiles: Path, tmp_path: Path, world: World | None = None, **kw: object) -> Any:
+    def _sheet(self, benders: Path, tmp_path: Path, world: World | None = None, **kw: object) -> Any:
         world = world or tee_world(receiver_od=1.75)
-        tool = make_bend_sheet_selection_tool(profiles, world.access(), NOTCHERS)
+        tool = make_bend_sheet_selection_tool(benders, world.access(), NOTCHERS)
         return tool.handler({**V31_OPTIONS, 'html_file': 'brace.html', **kw}, _ctx(tmp_path))
 
-    def test_with_notcher_each_template_is_followed_by_its_sheet(self, profiles: Path, tmp_path: Path) -> None:
-        result = self._sheet(profiles, tmp_path, notcher='VersaNotcher')
+    def test_with_notcher_each_template_is_followed_by_its_sheet(self, benders: Path, tmp_path: Path) -> None:
+        result = self._sheet(benders, tmp_path, notcher='VersaNotcher')
         (end,) = result['cope_ends']
         assert end['notcher']['ok'] and end['notcher']['passes'][0]['saw']['id'] == 'hs175x2'
         html = Path(result['html_file']).read_text(encoding='utf-8')
@@ -288,22 +298,22 @@ class TestBendSheetNotcher:
         assert template < sheet
         assert html.count('class="cope-page notcher-page"') == 1
 
-    def test_without_notcher_wrap_templates_only(self, profiles: Path, tmp_path: Path) -> None:
-        result = self._sheet(profiles, tmp_path)
+    def test_without_notcher_wrap_templates_only(self, benders: Path, tmp_path: Path) -> None:
+        result = self._sheet(benders, tmp_path)
         assert 'notcher' not in result['cope_ends'][0]
         assert 'Notcher setup' not in Path(result['html_file']).read_text(encoding='utf-8')
 
-    def test_sketch_path_has_no_copes_for_a_notcher(self, profiles: Path, tmp_path: Path) -> None:
+    def test_sketch_path_has_no_copes_for_a_notcher(self, benders: Path, tmp_path: Path) -> None:
         world = World()
         world.select(*v31_sketch())
         with pytest.raises(ValueError, match='needs a tube body'):
-            self._sheet(profiles, tmp_path, world=world, notcher='VersaNotcher')
+            self._sheet(benders, tmp_path, world=world, notcher='VersaNotcher')
 
-    def test_unknown_notcher(self, profiles: Path, tmp_path: Path) -> None:
+    def test_unknown_notcher(self, benders: Path, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match='no notcher profile'):
-            self._sheet(profiles, tmp_path, notcher='Baileigh')
+            self._sheet(benders, tmp_path, notcher='Baileigh')
 
-    def test_no_profiles_here(self, profiles: Path, tmp_path: Path) -> None:
-        tool = make_bend_sheet_selection_tool(profiles, tee_world(receiver_od=1.75).access())
+    def test_no_profiles_here(self, benders: Path, tmp_path: Path) -> None:
+        tool = make_bend_sheet_selection_tool(benders, tee_world(receiver_od=1.75).access())
         with pytest.raises(ValueError, match='no notcher profiles'):
             tool.handler({**V31_OPTIONS, 'notcher': 'VersaNotcher'}, _ctx(tmp_path))
